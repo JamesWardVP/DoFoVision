@@ -188,40 +188,31 @@ const Optics = (() => {
     const d = dofEff(f, N, c, s, bFixAt(N));
     return d ? { near: d.near, far: d.far } : { near: s, far: s };
   }
-  const effSpan = (f, c, s, N, bFixAt) => { const l = effLimits(f, c, s, N, bFixAt); return l.far - l.near; };
-
   /*
-   * f-number in [Nmin, Nmax] with the largest effective depth of field. As N grows,
-   * the defocus share of the DOF grows but diffraction shrinks c_eff, so the DOF
-   * rises, peaks and falls. A log-spaced scan finds the best sample, then a
-   * golden-section search refines it between its neighbours. Ties (an infinite far
-   * limit) go to the smaller N.
+   * f-number in [Nmin, Nmax] with the largest effective depth of field. Near, far
+   * and the span all move together with H = f²/(N·c_eff) + f: a smaller H brings the
+   * near limit closer and pushes the far limit out (or keeps it at ∞). So the best
+   * stop is where N·c_eff(N) is largest, whatever the focus distance (f and s don't
+   * move it). As N grows the defocus share grows but diffraction shrinks c_eff, so
+   * N·c_eff rises, peaks and falls. A log-spaced scan finds the best sample, then a
+   * golden-section search refines it between its neighbours.
    */
   function peakStop(f, c, s, bFixAt, Nmin, Nmax) {
+    const score = x => { const N = Math.exp(x); return N * effectiveCoc(c, bFixAt(N)); };
     const n = 120, lo = Math.log(Nmin), hi = Math.log(Nmax);
-    const at = i => Math.exp(lo + ((hi - lo) * i) / n);
+    const at = i => lo + ((hi - lo) * i) / n;
     let best = 0, bestV = -Infinity;
     for (let i = 0; i <= n; i++) {
-      const v = effSpan(f, c, s, at(i), bFixAt);
+      const v = score(at(i));
       if (v > bestV) { best = i; bestV = v; }
     }
-    if (bestV === Infinity) {
-      // Smallest N whose far limit is infinite: bisect between the last finite sample and it.
-      if (best === 0) return Nmin;
-      let a = Math.log(at(best - 1)), b = Math.log(at(best));
-      for (let k = 0; k < 60; k++) {
-        const m = (a + b) / 2;
-        if (effSpan(f, c, s, Math.exp(m), bFixAt) === Infinity) b = m; else a = m;
-      }
-      return Math.exp(b);
-    }
-    let a = Math.log(at(Math.max(0, best - 1))), b = Math.log(at(Math.min(n, best + 1)));
+    let a = at(Math.max(0, best - 1)), b = at(Math.min(n, best + 1));
     const g = (Math.sqrt(5) - 1) / 2;
     let x1 = b - g * (b - a), x2 = a + g * (b - a);
-    let v1 = effSpan(f, c, s, Math.exp(x1), bFixAt), v2 = effSpan(f, c, s, Math.exp(x2), bFixAt);
+    let v1 = score(x1), v2 = score(x2);
     for (let k = 0; k < 60; k++) {
-      if (v1 >= v2) { b = x2; x2 = x1; v2 = v1; x1 = b - g * (b - a); v1 = effSpan(f, c, s, Math.exp(x1), bFixAt); }
-      else { a = x1; x1 = x2; v1 = v2; x2 = a + g * (b - a); v2 = effSpan(f, c, s, Math.exp(x2), bFixAt); }
+      if (v1 >= v2) { b = x2; x2 = x1; v2 = v1; x1 = b - g * (b - a); v1 = score(x1); }
+      else { a = x1; x1 = x2; v1 = v2; x2 = a + g * (b - a); v2 = score(x2); }
     }
     return Math.exp((a + b) / 2);
   }

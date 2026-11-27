@@ -359,6 +359,15 @@ async function launch() {
     check(Number.isFinite(r.after) && Math.abs(r.after / r.peak - 1) < 0.01, `dragging the near limit past the best DOF stops at the peak stop (f/${r.after.toFixed(2)} ≈ f/${r.peak.toFixed(2)})`);
     check(Math.abs(r.near2 - 2.5) < 0.01, `toggle on: dragging the near limit to 2.5 m lands it there (${r.near2.toFixed(3)} m)`);
     check(r.tile.includes('Lens + filter softness'), 'advanced: "Lens + filter softness" tile');
+    // Past the peak stop the LED is soft because diffraction shrank the DOF: the tip must say open up.
+    const t = await p.evaluate(() => {
+      Object.assign(state, structuredClone(DEFAULTS), { mode: 'advanced', effDof: true, camX: 0, camZ: 3.4, camY: 2, aimH: 2, subX: 0, subZ: 2,
+        focusAuto: false, focus: 3, focal: 50, cocAuto: false, coc: 0.019, fstopIdx: FSTOPS.indexOf(16) });
+      normalise(); const o = compute();
+      return { D: o.wall.minDepth, far: o.far, hot: o.wall.inFocus, tips: guidance(o).join(' ') };
+    });
+    check(t.hot === 0 && /Opening up/.test(t.tips) && !/Stopping down past/.test(t.tips) && !/f\/0/.test(t.tips),
+      `past the peak stop the tip says to open up (D ${t.D.toFixed(2)} m, far ${t.far.toFixed(2)} m): ${t.tips.replace(/<[^>]+>/g, '').slice(0, 120)}`);
     await p.close();
   }
 

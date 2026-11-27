@@ -1277,8 +1277,11 @@ function guidance(o) {
       // Nothing is sharp, so no focus or stop tip applies; the tip above says what to change.
     } else if (D > s) {
       // Aperture at which the far limit lands exactly on the nearest visible LED.
-      let nLimit;
+      let nLimit, pastPeak = false, peak = 0;
       if (o.effective) {
+        // Stopping down only helps up to the peak stop; past it diffraction shrinks the DOF again.
+        peak = Optics.peakStop(f, o.c, s, effBlurAt(o), FSTOPS[0], maxStop);
+        pastPeak = N > peak * 1.0001;
         const r = Optics.stopForLimitEff('far', f, o.c, s, D, effBlurAt(o), FSTOPS[0], maxStop);
         // Clamped at the widest stop: even wide open the LED is sharp. At the peak: no stop reaches it.
         nLimit = !r.clamped ? r.N : r.N <= FSTOPS[0] * 1.0001 ? 0 : Infinity;
@@ -1289,6 +1292,11 @@ function guidance(o) {
         tips.push(nLimit >= FSTOPS[0]
           ? `Open up to wider than <b>${fmtStop(nLimit)}</b> to push the far limit in front of the LED.`
           : `Even wide open (${fmtStop(FSTOPS[0])}) the LED stays sharp at this focus distance — move the subject/camera away from the wall or use a longer lens.`);
+      } else if (pastPeak && nLimit < Infinity) {
+        // Soft only because diffraction at this stop shrank the DOF: opening up widens it again.
+        tips.push(nLimit >= FSTOPS[0]
+          ? `Opening up to between <b>${fmtStop(nLimit)}</b> and ${fmtStop(peak)} will bring the LED into focus: diffraction at ${fmtStop(N)} is what keeps it soft.`
+          : `Opening up towards <b>${fmtStop(peak)}</b> will bring the LED into focus: diffraction at ${fmtStop(N)} is what keeps it soft.`);
       } else if (nLimit <= maxStop) {
         tips.push(`Stopping down past <b>${fmtStop(nLimit)}</b> will bring the LED into focus.`);
       } else {

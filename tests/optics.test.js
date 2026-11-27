@@ -346,3 +346,18 @@ test('moireLevel takes a supplied system contrast in place of the defocus contra
   assert.equal(m.level, 0); assert.equal(m.contrast, 0.05);
   assert.equal(O.moireLevel(0.006, 0.004, 0, 0.2).level, 2);
 });
+
+test('peakStop maximises N·c_eff even when the far limit is already infinite', () => {
+  // 24 mm, CoC 0.019 mm, focus 5 m, Sharp lens (70 lp/mm) + diffraction.
+  // b² = l² + (kN)² with l = 2.215/(π·70) mm, k = 2.215·0.00055/(π·0.404) mm per stop number.
+  // max N·√(c² − l² − k²N²)  →  N² = (c² − l²) / (2k²)  →  N ≈ 11.87 (by hand).
+  const f = 0.024, c = 0.000019, s = 5;
+  const bFixAt = N => O.fixedBlur({ nu50: 70, N, filterBlurs: [] }) / 1000;
+  const l = 2.215 / (Math.PI * 70), k = (2.215 * 0.00055) / (Math.PI * 0.404), cm = 0.019;
+  const expected = Math.sqrt((cm * cm - l * l) / (2 * k * k));
+  close(O.peakStop(f, c, s, bFixAt, 1, 22), expected, 0.05, 'peak stop');
+  // f/11 puts the near limit at ≈ 2.32 m with an infinite far limit, so a 2.4 m target is reachable.
+  const r = O.stopForLimitEff('near', f, c, s, 2.4, bFixAt, 1, 22);
+  assert.equal(r.clamped, false);
+  close(O.dofEff(f, r.N, c, s, bFixAt(r.N)).near, 2.4, 1e-6, 'near lands on 2.4 m');
+});
