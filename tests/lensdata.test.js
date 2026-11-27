@@ -20,7 +20,7 @@ test('lens list: ids unique, groups known, MTF50 in a sane range', () => {
 
 test('generic grades are the five agreed values, default is Sharp', () => {
   assert.deepEqual(L.GRADE_IDS, ['very-sharp', 'sharp', 'medium', 'soft', 'very-soft']);
-  assert.deepEqual(L.GRADE_IDS.map(id => L.lensById(id).mtf50), [90, 70, 50, 35, 22]);
+  assert.deepEqual(L.GRADE_IDS.map(id => L.lensById(id).mtf50), [90, 70, 50, 40, 22]);
   assert.equal(L.DEFAULT_LENS, 'sharp');
   assert.ok(L.lensById(L.DEFAULT_LENS));
   assert.equal(L.lensById('nope'), undefined);
@@ -74,17 +74,25 @@ test('mist filters mostly veil, nets and soft effects mostly blur', () => {
   assert.ok(L.filterById('bm').strengths[0].veil <= 0.05, 'black mist 1/8 barely changes moiré');
 });
 
-test('grades scale with sensor size (full-frame reference); families and custom do not', () => {
-  const ff = Math.hypot(36, 24), s35 = Math.hypot(24.89, 18.66), two3 = 11;
-  assert.ok(Math.abs(L.REF_DIAG_MM - ff) < 1e-9);
-  assert.equal(L.mtf50For('sharp', ff, 40), 70);
-  assert.ok(Math.abs(L.mtf50For('sharp', s35, 40) - 70 * ff / s35) < 1e-9);
-  assert.ok(Math.abs(L.mtf50For('very-soft', two3, 40) - 22 * ff / two3) < 1e-9);
+test('grades scale with sensor size (Super 35 reference); families and custom do not', () => {
+  const s35 = Math.hypot(24.89, 18.66), ff = Math.hypot(36, 24), two3 = Math.hypot(9.59, 5.39);
+  assert.ok(Math.abs(L.REF_DIAG_MM - s35) < 1e-9);
+  assert.equal(L.mtf50For('sharp', s35, 40), 70);
+  assert.ok(Math.abs(L.mtf50For('sharp', ff, 40) - 70 * s35 / ff) < 1e-9);
+  assert.ok(Math.abs(L.mtf50For('very-soft', two3, 40) - 22 * s35 / two3) < 1e-9);
   assert.equal(L.mtf50For('master-prime', two3, 40), 88);
   assert.equal(L.mtf50For('custom', two3, 40), 40);
-  // Grades reach full sharpness (blur below the auto CoC) the same way on every format.
-  for (const d of [ff, s35, 17.3, two3]) {
-    const blur = 2.215 / (Math.PI * L.mtf50For('soft', d, 40));
-    assert.ok(blur < d / 1500, `soft grade sharp on ${d.toFixed(1)} mm diagonal`);
+  // On Super 35 the grades sit on the same scale as the families they were ranked against.
+  assert.ok(L.mtf50For('very-sharp', s35) > L.mtf50For('ultra-prime', s35));
+  assert.ok(L.mtf50For('sharp', s35) < L.mtf50For('master-prime', s35));
+  // Every grade but Very soft can reach full sharpness, the same way on every format.
+  for (const d of [ff, s35, 17.3, two3]) for (const id of ['very-sharp', 'sharp', 'medium', 'soft']) {
+    const blur = 2.215 / (Math.PI * L.mtf50For(id, d, 40));
+    assert.ok(blur < 0.9 * d / 1500, `${id} sharp on ${d.toFixed(1)} mm diagonal`);
   }
+});
+
+test('mtf50For: capped at 300 lp/mm for tiny sensors, unknown ids fall back to the default lens', () => {
+  assert.equal(L.mtf50For('very-sharp', 1.4, 40), 300);
+  assert.equal(L.mtf50For('nope', Math.hypot(24.89, 18.66), 40), 70);
 });

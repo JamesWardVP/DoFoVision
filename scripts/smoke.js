@@ -383,7 +383,7 @@ async function launch() {
     check(!r.noSharp, `2/3-inch, Sharp grade, f/4, effective DOF: something is sharp (MTF50 ${r.nu50.toFixed(0)} lp/mm)`);
     check(r.grades.every(t => !/lp\/mm/.test(t)), `grade names carry no fixed lp/mm (${r.grades.join(', ')})`);
     check(/88 lp\/mm/.test(r.family), `families keep their own lp/mm (${r.family})`);
-    check(!r.eqHidden && /≈ 2\d\d lp\/mm on this sensor/.test(r.eq), `the grade's value on this sensor is shown ("${r.eq}")`);
+    check(!r.eqHidden && /≈ 1\d\d lp\/mm on this sensor/.test(r.eq), `the grade's value on this sensor is shown ("${r.eq}")`);
     await p.selectOption('#lens', 'master-prime');
     check(await p.evaluate(() => document.getElementById('lens-eq').hidden), 'the sensor value hides for a lens family');
     check(errs.length === 0, 'no script errors with a small sensor');

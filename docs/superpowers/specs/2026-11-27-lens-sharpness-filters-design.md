@@ -106,7 +106,7 @@ are enough).
 ## Data (to be researched by the builder)
 
 - **Generic grades** (MTF50, lp/mm), starting points: Very sharp 90, Sharp 70,
-  Medium 50, Soft 35, Very soft 22. The builder may adjust with sources.
+  Medium 50, Soft 35 (later 40, see below), Very soft 22. The builder may adjust with sources.
 - **Cine lens families** (spherical only), at least: ARRI Signature Prime, Master
   Prime, Ultra Prime; Zeiss Supreme Prime, CP.3, Super Speed; Cooke S4/i, S7/i,
   Panchro/i Classic; Leitz Summilux-C; Sigma Cine FF High Speed; Canon Sumire,
@@ -189,7 +189,11 @@ before; this is accepted, because the old perfect-lens result overstated it.
 The final review found that, with the effective DOF on, small sensors showed
 "nothing sharp" for most lenses: the grades were fixed lp/mm values while the auto
 CoC shrinks with the sensor. The five generic grades now describe the look relative
-to the frame: their values are for full frame (36 × 24 mm) and scale by the ratio of
-diagonals (`LensData.mtf50For`). Cine lens families are real lenses and keep their own
+to the frame: their values are for Super 35 (24.89 × 18.66 mm), the format the
+families were ranked on, and scale by the ratio of diagonals (`LensData.mtf50For`,
+capped at 300 lp/mm). A full-frame anchor was tried first, but then "Sharp" outranked
+a Master Prime on Super 35. "Soft" moved from 35 to 40 lp/mm so that it can still
+reach full sharpness (it used 97% of the auto CoC at 35); "Very soft" stays a look
+that never reaches it with the effective DOF on. Cine lens families are real lenses and keep their own
 values; a custom MTF50 is used as typed. The lens picker shows lp/mm only for
 families, and a hint under it gives the chosen grade's value on the current sensor.

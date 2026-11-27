@@ -10,8 +10,9 @@
  * stills equivalents, published bench tests and how cinematographers rank them.
  * Calibrate against test frames before relying on them.
  *
- * Lenses: `mtf50` in lp/mm on the sensor, the lens alone (no diffraction) at
- * T2.8–T4, centre-weighted. Optics.wideOpenMtf50 lowers it wider than T2.8.
+ * Lenses: `mtf50` in lp/mm, the lens alone (no diffraction) at T2.8–T4,
+ * centre-weighted. For families it is on the sensor; for the generic grades it is
+ * the Super 35 value, scaled to other formats by mtf50For. Optics.wideOpenMtf50 lowers it wider than T2.8.
  * Where a maker chart gives contrast at 40 lp/mm, it was converted with the
  * Gaussian model ν50 = ν·√(ln2 / −ln MTF(ν)) and then placed on the grade scale.
  *
@@ -26,7 +27,7 @@ const LensData = (() => {
     { id: 'very-sharp', group: G, name: 'Very sharp (modern)', mtf50: 90 },
     { id: 'sharp', group: G, name: 'Sharp', mtf50: 70 },
     { id: 'medium', group: G, name: 'Medium', mtf50: 50 },
-    { id: 'soft', group: G, name: 'Soft (vintage)', mtf50: 35 },
+    { id: 'soft', group: G, name: 'Soft (vintage)', mtf50: 40 },
     { id: 'very-soft', group: G, name: 'Very soft', mtf50: 22 },
 
     // Zeiss chart ≈ 0.85 at 40 lp/mm centre at T2.8 → ≈ 83; the reference sharp cine prime.
@@ -115,19 +116,23 @@ const LensData = (() => {
   const filterById = id => FILTERS.find(f => f.id === id);
 
   /*
-   * The generic grades describe the look relative to the frame, so their lp/mm
-   * values are for full frame and scale with the sensor diagonal: a "Sharp" lens on
-   * a 2/3-inch camera resolves about 4× more per mm. Families are real lenses and
-   * keep their own values; custom is taken as typed.
+   * The generic grades describe the look relative to the frame. Their values are
+   * for Super 35, the format the families were ranked on, and scale with the sensor
+   * diagonal: a "Sharp" lens on a 2/3-inch camera resolves about 2.8× more per mm.
+   * Capped at MAX_MTF50 (the custom entry's limit) for very small sensors. Families
+   * are real lenses and keep their own values; custom is taken as typed. An unknown
+   * id gets the default lens.
    */
-  const REF_DIAG_MM = Math.hypot(36, 24);
+  const REF_DIAG_MM = Math.hypot(24.89, 18.66);
+  const MAX_MTF50 = 300;
   function mtf50For(id, diagMm, customMtf50) {
     if (id === 'custom') return customMtf50;
-    const l = lensById(id);
-    return GRADE_IDS.includes(id) ? (l.mtf50 * REF_DIAG_MM) / diagMm : l.mtf50;
+    const l = lensById(id) || lensById(DEFAULT_LENS);
+    if (!GRADE_IDS.includes(l.id)) return l.mtf50;
+    return Math.min(MAX_MTF50, (l.mtf50 * REF_DIAG_MM) / diagMm);
   }
 
-  return { LENSES, GRADE_IDS, DEFAULT_LENS, FILTERS, REF_DIAG_MM, lensById, filterById, mtf50For };
+  return { LENSES, GRADE_IDS, DEFAULT_LENS, FILTERS, REF_DIAG_MM, MAX_MTF50, lensById, filterById, mtf50For };
 })();
 
 if (typeof module !== 'undefined') module.exports = LensData;
