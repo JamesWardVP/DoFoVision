@@ -231,3 +231,66 @@ test('stopForNearLimit puts the near limit on the requested distance, focus unch
     close(O.dof(f, N, c, s).near, d, 1e-9, 'near lands on d');
   }
 });
+
+/* ---------------- Lens, diffraction and filters ---------------- */
+
+test('lensMtf is a Gaussian that halves at MTF50', () => {
+  close(O.lensMtf(70, 70), 0.5, 1e-12, 'half at ν50');
+  close(O.lensMtf(0, 70), 1, 1e-12, 'one at ν = 0');
+  // exp(−ln2·4) = 1/16 at twice ν50.
+  close(O.lensMtf(140, 70), 1 / 16, 1e-12, 'a sixteenth at 2·ν50');
+});
+
+test('mtf50Blur is the uniform disc with the same MTF50 (checked through the disc MTF)', () => {
+  close(O.defocusContrast(O.mtf50Blur(70), 1 / 70), 0.5, 2e-3, 'disc MTF at ν50');
+  close(O.defocusContrast(O.mtf50Blur(30), 1 / 30), 0.5, 2e-3, 'disc MTF at ν50');
+});
+
+test('wideOpenMtf50 drops 10% per stop wider than T2.8', () => {
+  close(O.wideOpenMtf50(70, 2.8), 70, 1e-9);
+  close(O.wideOpenMtf50(70, 8), 70, 1e-9);
+  close(O.wideOpenMtf50(70, 1.4), 70 * 0.81, 1e-9, 'two stops');
+  close(O.wideOpenMtf50(70, 2.8 / Math.SQRT2), 70 * 0.9, 1e-9, 'exactly one stop');
+});
+
+test('diffractionMtf matches the circular-aperture formula', () => {
+  const N = 4, nuc = 1 / (0.00055 * N);
+  close(O.diffractionMtf(0, N), 1, 1e-12);
+  close(O.diffractionMtf(nuc, N), 0, 1e-9);
+  assert.equal(O.diffractionMtf(nuc * 1.5, N), 0);
+  // φ = arccos(1/2) = π/3:  (2/π)(π/3 − ½·√3/2) = 0.39100.
+  close(O.diffractionMtf(nuc / 2, N), 0.39100, 1e-4, 'half cut-off');
+});
+
+test('diffraction MTF50 sits at about 0.404 of cut-off; diffractionBlur matches', () => {
+  close(O.diffractionMtf(0.404 / (0.00055 * 8), 8), 0.5, 0.01);
+  // 2.215·λ·N / (π·0.404) with λ = 0.00055 mm, N = 8.
+  close(O.diffractionBlur(8), 2.215 * 0.00055 * 8 / (Math.PI * 0.404), 1e-9);
+  close(O.diffractionBlur(8), 0.00768, 2e-5);
+});
+
+test('filterBlur converts an angle to blur on the sensor', () => {
+  close(O.filterBlur(1, 50), 50 * Math.tan(Math.PI / 10800), 1e-12);
+  close(O.filterBlur(1, 50), 0.014544, 1e-6);
+  assert.equal(O.filterBlur(0, 50), 0);
+});
+
+test('systemContrast multiplies the defocus disc, lens, diffraction and filters', () => {
+  const b = 0.01, nu = 40;
+  const ideal = { defocus: b, nu50: 1e9, N: 1e-6, veils: [], filterBlurs: [] };
+  close(O.systemContrast(nu, ideal), O.defocusContrast(b, 1 / nu), 1e-6, 'ideal lens = defocus only');
+  close(O.systemContrast(nu, { ...ideal, veils: [0.2], filterBlurs: [0] }),
+    O.defocusContrast(b, 1 / nu) * 0.8 * 0.98, 1e-6, 'one veil 0.2 and one glass');
+  // Lens alone (no defocus): exp(−ln2) = 0.5 at ν50 when N = 2.8 and diffraction is tiny relative.
+  const lensOnly = O.systemContrast(70, { defocus: 0, nu50: 70, N: 2.8, veils: [], filterBlurs: [] });
+  close(lensOnly, 0.5 * O.diffractionMtf(70, 2.8), 1e-9, 'lens × diffraction');
+});
+
+test('fixedBlur adds lens, diffraction and filter blur root-sum-square', () => {
+  const lens = O.mtf50Blur(70), diff = O.diffractionBlur(4), net = 0.006;
+  close(O.fixedBlur({ nu50: 70, N: 4, filterBlurs: [net] }), Math.sqrt(lens ** 2 + diff ** 2 + net ** 2), 1e-12);
+  // 3-4-5 check through effectiveCoc.
+  close(O.effectiveCoc(0.025, 0.015), 0.02, 1e-12);
+  assert.equal(O.effectiveCoc(0.02, 0.03), 0);
+  assert.equal(O.effectiveCoc(0.02, 0.02), 0);
+});

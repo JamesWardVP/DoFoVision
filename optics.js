@@ -115,6 +115,62 @@ const Optics = (() => {
   // everywhere beyond it: |2J1(x)/x| < 0.1 for all x > ~6.5, i.e. b > ~2.1·pImg.
   const SAFE_BLUR_RATIO = 2.1;
 
+  /* ---------------- Lens, diffraction and filters ---------------- */
+  /*
+   * Frequencies ν in cycles/mm on the sensor, blur diameters in mm.
+   * Moiré multiplies contrast curves (MTFs). The effective depth of field instead
+   * turns each element into an equivalent uniform blur disc (the disc with the same
+   * MTF50: 2·J1(x)/x = 0.5 at x ≈ 2.215) and adds them root-sum-square.
+   */
+  const LAMBDA_MM = 0.00055;  // green light
+  const GLASS_FACTOR = 0.98;  // contrast kept per filter glass in the stack
+  const DISC_MTF50_X = 2.215;
+
+  // Lens contrast curve, Gaussian with MTF50 at nu50.
+  const lensMtf = (nu, nu50) => Math.exp(-Math.LN2 * (nu / nu50) ** 2);
+
+  // Uniform disc diameter whose MTF falls to 0.5 at nu50.
+  const mtf50Blur = nu50 => DISC_MTF50_X / (Math.PI * nu50);
+
+  // Lens MTF50 at f-number N: 10% lower per stop wider than T2.8.
+  function wideOpenMtf50(nu50, N) {
+    const stops = Math.max(0, 2 * Math.log2(2.8 / N));
+    return nu50 * Math.pow(0.9, stops);
+  }
+
+  // Diffraction MTF of a circular aperture (incoherent light), cut-off 1/(λN).
+  function diffractionMtf(nu, N, lambda = LAMBDA_MM) {
+    const r = nu * lambda * N;
+    if (r >= 1) return 0;
+    const phi = Math.acos(r);
+    return (2 / Math.PI) * (phi - Math.cos(phi) * Math.sin(phi));
+  }
+
+  // Equivalent disc for diffraction: its MTF50 is at ≈ 0.404 of cut-off.
+  const diffractionBlur = (N, lambda = LAMBDA_MM) => DISC_MTF50_X / (Math.PI * 0.404 / (lambda * N));
+
+  // A front filter spreads light by a fixed angle, so its blur grows with focal length.
+  const filterBlur = (arcmin, fMm) => fMm * Math.tan((arcmin / 60) * Math.PI / 180);
+
+  // Contrast left at frequency nu after defocus, lens, diffraction and the filter stack.
+  // veils: one per filter (also counts the glasses); filterBlurs: blur (mm) per filter.
+  function systemContrast(nu, { defocus, nu50, N, veils = [], filterBlurs = [] }) {
+    let m = defocusContrast(defocus, 1 / nu) * lensMtf(nu, wideOpenMtf50(nu50, N)) * diffractionMtf(nu, N);
+    for (const k of veils) m *= (1 - k) * GLASS_FACTOR;
+    for (const b of filterBlurs) m *= defocusContrast(b, 1 / nu);
+    return m;
+  }
+
+  // Blur that the lens, diffraction and filters add everywhere (mm), root-sum-square.
+  function fixedBlur({ nu50, N, filterBlurs = [] }) {
+    let sq = mtf50Blur(wideOpenMtf50(nu50, N)) ** 2 + diffractionBlur(N) ** 2;
+    for (const b of filterBlurs) sq += b * b;
+    return Math.sqrt(sq);
+  }
+
+  // The part of the CoC left for defocus once a fixed blur is spent: √(c² − b²), 0 if none.
+  const effectiveCoc = (c, bFix) => (bFix >= c ? 0 : Math.sqrt(c * c - bFix * bFix));
+
   /* ---------------- LED wall geometry (plan view) ---------------- */
   /*
    * The wall is an arc of length W (panels bend, they don't stretch) spanning a total
@@ -330,6 +386,8 @@ const Optics = (() => {
   return {
     dof, blurDiameter, imageDistance, stopForFarLimit, stopForNearLimit, maxFocusForFarLimit, focusForLimits,
     besselJ1, defocusContrast, moireLevel, SAFE_BLUR_RATIO, BAYER_LIMIT,
+    LAMBDA_MM, GLASS_FACTOR, lensMtf, mtf50Blur, wideOpenMtf50, diffractionMtf, diffractionBlur,
+    filterBlur, systemContrast, fixedBlur, effectiveCoc,
     wallShape, wallPlan, wallU, rayWall, frontClearance, keepInFront,
     polyBuild, polyAt, rayPoly, polyClearance, polyKeepInFront, arcPoints, panelPoints,
     rectCorners, rayConvexInterval,
