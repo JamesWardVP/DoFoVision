@@ -77,6 +77,9 @@ const DEFAULTS = {
   focusAuto: true, focus: 3,
   cocAuto: true, coc: 0.025,
   stageDepth: 12,
+  // Lens sharpness (a LensData.LENSES id; 'custom' uses lensMtf50), the filter stack
+  // ([{ t: filter id, v: strength }], up to MAX_FILTERS) and the effective-DOF toggle.
+  lens: 'sharp', lensMtf50: 70, filters: [], effDof: false,
 };
 
 const ceilSpec = (k, label, min, max, step, unit, dyn) =>
@@ -283,8 +286,18 @@ function compute() {
   const hfov = 2 * Math.atan(sen.w / (2 * fmm));
   const vfov = 2 * Math.atan(sen.h / (2 * fmm));
 
+  // Lens, filters and diffraction (blurs in mm on the sensor).
+  const lens = LensData.lensById(state.lens);
+  const nu50 = state.lens === 'custom' ? state.lensMtf50 : lens.mtf50;
+  const filters = state.filters.map(x => ({ type: LensData.filterById(x.t), ...filterStrength(x) }));
+  const filterBlursMm = filters.map(x => Optics.filterBlur(x.arcmin, fmm));
+  const veils = filters.map(x => x.veil);
+  const lightLossStops = filters.reduce((a, x) => a + x.stops, 0);
+  const bFixMm = Optics.fixedBlur({ nu50, N, filterBlurs: filterBlursMm });
+
   const o = {
     cb, sen, fmm, f, cocMm, c, N, s, H, near, far, hfov, vfov,
+    lens, nu50, filters, filterBlursMm, veils, lightLossStops, bFixMm,
     th: Math.tan(hfov / 2), tv: Math.tan(vfov / 2),
     shape: wallShape(),
     v: Optics.imageDistance(f, s), // lens-to-sensor distance (m)
@@ -327,7 +340,8 @@ function evalWallPoint(wp, o) {
 }
 
 // Moiré estimate at a surface point: image the LED pitch along both grid axes,
-// compare with the sensor photosite pitch and the defocus blur there.
+// compare with the sensor photosite pitch, and take the grid contrast left after
+// defocus, lens, diffraction and the filter stack (Optics.systemContrast).
 function moireAt(wp, o, depth) {
   const blurMm = Optics.blurDiameter(o.f, o.N, o.s, depth) * 1000;
   const pitchM = wp.pitchM ?? o.pitchM;
@@ -337,7 +351,9 @@ function moireAt(wp, o, depth) {
     const s1 = toSensor(vadd(wp.p, vmul(axis, pitchM)), o);
     if (!s0 || !s1) continue;
     const pImgMm = Math.hypot(s1.x - s0.x, s1.y - s0.y) * 1000;
-    const m = Optics.moireLevel(pImgMm, o.photositeMm, blurMm);
+    const contrast = Optics.systemContrast(1 / pImgMm,
+      { defocus: blurMm, nu50: o.nu50, N: o.N, veils: o.veils, filterBlurs: o.filterBlursMm });
+    const m = Optics.moireLevel(pImgMm, o.photositeMm, blurMm, contrast);
     if (!worst || m.level > worst.level || (m.level === worst.level && m.contrast > worst.contrast)) {
       worst = { ...m, pImgMm };
     }
@@ -372,7 +388,9 @@ function analyseSurface(S, o) {
       col.moire = Math.max(col.moire, e.moire);
       if (e.moire >= 2) moireCount++;
       if (e.pImgMm && (!worst || e.moire > worst.moire || (e.moire === worst.moire && e.contrast > worst.contrast))) worst = e;
-      // Blur scales with 1/N, so the stop giving blur = SAFE_BLUR_RATIO × imaged pitch is:
+      // Blur scales with 1/N, so the stop giving blur = SAFE_BLUR_RATIO × imaged pitch is below.
+      // Defocus alone then keeps grid contrast under 0.1; the lens, diffraction and filters
+      // only multiply it by factors ≤ 1, so this stays a safe (if cautious) answer.
       if (e.pImgMm && e.ratio < Optics.BAYER_LIMIT) {
         safeStop = Math.min(safeStop, (o.N * e.blurMm) / (Optics.SAFE_BLUR_RATIO * e.pImgMm));
       }
@@ -432,6 +450,11 @@ function sightSections(o) {
 
 // The aperture in use: a de-clicked value set by dragging, else the chosen third stop.
 const apertureN = () => (state.fstop > 0 ? state.fstop : FSTOPS[state.fstopIdx]);
+
+// Filter stack: at most this many filters; each entry is { t: LensData filter id, v: strength value }.
+const MAX_FILTERS = 4;
+// The strength entry ({ v, label, veil, arcmin, stops }) of one stack entry, or undefined.
+const filterStrength = x => LensData.filterById(x.t)?.strengths.find(s => s.v === x.v);
 
 const nearestStopIdx = N => {
   let best = 0;
@@ -1571,6 +1594,16 @@ function normalise() {
   s.ceilPitch = clamp(+s.ceilPitch || DEFAULTS.ceilPitch, 0.3, 20);
   s.coc = clamp(s.coc, 0.002, 0.1);
 
+  // Lens and filters: unknown lens → Sharp; custom MTF50 5–300 lp/mm; unknown filters
+  // or strengths dropped, at most MAX_FILTERS kept (fresh copies, never DEFAULTS').
+  if (!LensData.lensById(s.lens)) s.lens = DEFAULTS.lens;
+  s.lensMtf50 = Math.round(clamp(isFinite(+s.lensMtf50) ? +s.lensMtf50 : DEFAULTS.lensMtf50, 5, 300));
+  s.filters = (Array.isArray(s.filters) ? s.filters : [])
+    .map(x => ({ t: String(x?.t), v: +x?.v }))
+    .filter(filterStrength)
+    .slice(0, MAX_FILTERS);
+  s.effDof = !!s.effDof;
+
   // Layout: fresh copies (never shared with DEFAULTS), finite numbers, sane sizes.
   const num = (v, d) => (isFinite(+v) ? +v : d);
   if (s.wallMode !== 'custom') s.wallMode = 'simple';
@@ -1824,6 +1857,10 @@ function rebuildIfCounts() {
 
 // Layout values travel in the hash as compact number lists.
 const CODECS = {
+  filters: {
+    enc: a => a.map(x => `${x.t}:${x.v}`).join(';'),
+    dec: s => s ? s.split(';').map(t => { const [id, v] = t.split(':'); return { t: id, v: +v }; }) : [],
+  },
   wallPts: {
     enc: a => a.map(p => `${+p.x.toFixed(2)},${+p.z.toFixed(2)}`).join(';'),
     dec: s => s ? s.split(';').map(t => { const [x, z] = t.split(',').map(Number); return { x, z }; }) : [],
@@ -1862,7 +1899,7 @@ function saveHash() {
       const v = state[k];
       if (CODECS[k]) {
         // Layout keys only appear once used, so ordinary links stay short.
-        if ((k === 'wallPts' && state.wallMode !== 'custom') || (k === 'wild' && !state.wild.length) || (k === 'ceil' && !state.ceilOn)) continue;
+        if ((k === 'wallPts' && state.wallMode !== 'custom') || (k === 'wild' && !state.wild.length) || (k === 'filters' && !state.filters.length) || (k === 'ceil' && !state.ceilOn)) continue;
         p.set(k, CODECS[k].enc(v));
       } else {
         p.set(k, typeof v === 'boolean' ? (v ? '1' : '0') : typeof v === 'number' ? String(+v.toFixed(3)) : v);

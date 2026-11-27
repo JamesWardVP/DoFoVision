@@ -102,8 +102,9 @@ const Optics = (() => {
   const CONTRAST_GONE = 0.1;
   const CONTRAST_STRONG = 0.3;
   const BAYER_LIMIT = 4;
-  function moireLevel(pImg, photosite, blur) {
-    const contrast = defocusContrast(blur, pImg);
+  // `contrast`, when given, is the whole system's grid contrast (systemContrast) and
+  // replaces the defocus-only contrast.
+  function moireLevel(pImg, photosite, blur, contrast = defocusContrast(blur, pImg)) {
     const ratio = pImg / photosite;
     let level;
     if (contrast < CONTRAST_GONE) level = 0;

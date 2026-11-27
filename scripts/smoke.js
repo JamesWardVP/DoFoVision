@@ -264,6 +264,57 @@ async function launch() {
   const fx1 = await page.evaluate(() => state.focus);
   check(fx1 > fx0, `side view: dragging the focus point moves the focus (${fx0} → ${fx1} m)`);
 
+  console.log('Lens and filters');
+  // Load a hash in a fresh page; return the page, its script errors and the state.
+  const openAt = async (hash, width = 1400) => {
+    const p = await browser.newPage({ viewport: { width, height: 1000 } });
+    const errs = [];
+    p.on('pageerror', e => errs.push(e.message));
+    await p.goto(pageUrl(hash));
+    await p.waitForTimeout(200);
+    return { p, errs, st: await p.evaluate(() => structuredClone(state)) };
+  };
+  for (const [label, hash] of [['empty link', ''], ['old link', '#mode=advanced&focal=50&fstopIdx=12&pitch=1.9']]) {
+    const { p, errs, st } = await openAt(hash);
+    check(errs.length === 0 && st.lens === 'sharp' && st.filters?.length === 0 && st.effDof === false,
+      `${label}: Sharp lens, no filters, standard DOF, no errors (${st.lens}, ${st.filters?.length}, ${st.effDof})`);
+    await p.close();
+  }
+  {
+    const { p, st } = await openAt('#filters=bm:0.25;zz:1;nd:0.6;nd:0.9;pol:1;bm:9;clr:1');
+    const got = (st.filters || []).map(f => `${f.t}:${f.v}`).join(';');
+    check(got === 'bm:0.25;nd:0.6;nd:0.9;pol:1', `bad filters dropped, list cut to 4 (${got})`);
+    await p.close();
+  }
+  for (const [v, want] of [['0', 5], ['9999', 300], ['abc', 70], ['-4', 5]]) {
+    const { p, st } = await openAt(`#lens=custom&lensMtf50=${v}`);
+    check(st.lens === 'custom' && st.lensMtf50 === want, `custom MTF50 "${v}" → ${want} (got ${st.lensMtf50})`);
+    await p.close();
+  }
+  {
+    const { p, st } = await openAt('#lens=nope');
+    check(st.lens === 'sharp', `unknown lens id falls back to Sharp (${st.lens})`);
+    await p.close();
+  }
+  const lf = await page.evaluate(() => {
+    const run = patch => { Object.assign(state, structuredClone(DEFAULTS), { mode: 'advanced' }, patch); normalise(); return compute(); };
+    const scene = { subZ: 3, camZ: 6, focusAuto: true, pitch: 2.6, focal: 85, fstopIdx: FSTOPS.indexOf(5.6) };
+    const sharp = run({ ...scene, lens: 'very-sharp' });
+    const soft = run({ ...scene, lens: 'very-soft' });
+    const misted = run({ ...scene, lens: 'very-sharp', filters: [{ t: 'bm', v: 2 }] });
+    const plain = run({});
+    const ref = Optics.dof(plain.f, plain.N, plain.c, plain.s);
+    state = structuredClone(DEFAULTS); state.mode = 'advanced'; update();
+    return {
+      sharpC: sharp.wall.worst?.contrast, softC: soft.wall.worst?.contrast, mistC: misted.wall.worst?.contrast,
+      near: [plain.near, ref.near], far: [plain.far, ref.far], bFix: plain.bFixMm,
+    };
+  });
+  check(lf.softC < lf.sharpC, `a very soft lens leaves less LED grid contrast than a very sharp one (${lf.softC?.toFixed(3)} < ${lf.sharpC?.toFixed(3)})`);
+  check(lf.mistC < lf.sharpC, `a black mist 2 lowers the LED grid contrast (${lf.mistC?.toFixed(3)} < ${lf.sharpC?.toFixed(3)})`);
+  check(lf.near[0] === lf.near[1] && lf.far[0] === lf.far[1], 'toggle off: near and far are the standard DOF exactly');
+  check(lf.bFix > 0 && lf.bFix < 0.05, `fixed blur from lens and diffraction is computed (${lf.bFix})`);
+
   await browser.close();
   console.log(failures ? `\n${failures} check(s) failed` : `\nAll checks passed. Screenshots in screenshots/`);
   process.exit(failures ? 1 : 0);

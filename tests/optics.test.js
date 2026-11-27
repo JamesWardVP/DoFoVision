@@ -338,3 +338,11 @@ test('a near limit no stop can reach clamps at the peak stop (finite)', () => {
   assert.ok(Number.isFinite(r.N));
   close(r.N, O.peakStop(f, c, s, bFixAt, 1, 22), 1e-9);
 });
+
+test('moireLevel takes a supplied system contrast in place of the defocus contrast', () => {
+  // Fine grid (ratio 1.5 < 4), no defocus: level 3 on defocus alone, 0 once contrast is 0.05.
+  assert.equal(O.moireLevel(0.006, 0.004, 0).level, 3);
+  const m = O.moireLevel(0.006, 0.004, 0, 0.05);
+  assert.equal(m.level, 0); assert.equal(m.contrast, 0.05);
+  assert.equal(O.moireLevel(0.006, 0.004, 0, 0.2).level, 2);
+});
