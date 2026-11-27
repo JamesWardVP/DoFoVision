@@ -42,6 +42,21 @@
       </section>
 
       <section class="s-card">
+        <div class="s-head"><h2>Lens look</h2></div>
+        <div class="chips" id="s-lens" role="group" aria-label="Lens sharpness"></div>
+        <div class="f-summary">
+          <p>Filters: <span id="filter-summary">None</span></p>
+          <button type="button" id="s-filters-edit" aria-expanded="false" aria-controls="s-filter-box">Edit filters</button>
+        </div>
+        <div id="s-filter-box" hidden>
+          <div id="s-filters" class="f-list"></div>
+          <button type="button" id="s-filter-add">+ Add filter</button>
+          <p class="hint" id="s-filter-loss" aria-live="polite"></p>
+        </div>
+        <label class="switch"><input id="s-effDof" type="checkbox"><span>Include lens and filter softness</span></label>
+      </section>
+
+      <section class="s-card">
         <div id="s-focus"></div>
         <label class="switch"><input id="s-follow" type="checkbox"><span>Focus follows the talent</span></label>
       </section>
@@ -135,6 +150,30 @@
       </section>
 
       <section class="panel">
+        <h2>Lens sharpness &amp; filters</h2>
+        <label class="field">
+          <span>Lens sharpness</span>
+          <select id="lens"></select>
+        </label>
+        <div class="lens-custom">
+          <label class="field inline"><span>Custom MTF50</span><span class="val"><input id="lensMtf50" type="number" min="5" max="300" step="1"> lp/mm</span></label>
+          <p class="hint">Higher = sharper; modern cine primes ≈ 60–90.</p>
+        </div>
+        <p class="hint">Approximate values: few makers publish cine lens MTF data.</p>
+        <div class="subgroup">
+          <p class="sub-title">Filters</p>
+          <div id="filters" class="f-list"></div>
+          <p class="hint" id="filter-empty">No filters. Add one to see its effect on sharpness and moiré.</p>
+          <button type="button" id="filter-add">+ Add filter</button>
+          <p class="hint" id="filter-loss" aria-live="polite"></p>
+        </div>
+        <div class="subgroup">
+          <label class="switch"><input id="effDof" type="checkbox"><span>Include lens and filter softness</span></label>
+          <p class="hint">Off: the standard DOF other calculators show. On: the lens, filters and diffraction use part of the circle of confusion first.</p>
+        </div>
+      </section>
+
+      <section class="panel">
         <h2>Subject</h2>
         <div id="ctl-subject"></div>
       </section>
@@ -187,8 +226,9 @@
         (the focus plane is perpendicular to the lens axis), so a panned camera sees one side of the wall closer than the other.
         The top view shows the horizontal slice through the lens axis; the side view shows the vertical slice.
         The moiré check images the LED pitch onto the sensor (including foreshortening on angled or curved panels),
-        compares it with the photosite pitch, and applies the contrast loss from defocus blur. It ignores lens sharpness
-        and any optical low-pass filter, so treat it as a conservative estimate. Surfaces are checked independently:
+        compares it with the photosite pitch, and applies the contrast loss from defocus blur, lens sharpness, diffraction and any filters you add. Lens and filter
+        values are approximate, and optical low-pass filters are not modelled. With “Include lens and filter softness” on,
+        the lens, filters and diffraction also use part of the circle of confusion, so the depth of field shrinks. Surfaces are checked independently:
         one LED surface hiding another is not modelled. Dragging the near or far limit keeps the focus where it
         is and sets the exact aperture that gives it, like a de-clicked cine lens (e.g. f/3.7); the stop slider and
         buttons go back to whole third stops.

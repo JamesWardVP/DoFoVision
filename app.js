@@ -1557,7 +1557,148 @@ function buildControls() {
   document.getElementById('s-stop-down').addEventListener('click', () => stepStop(-1));
   document.getElementById('s-stop-up').addEventListener('click', () => stepStop(1));
 
+  buildLensFilterControls();
   rebuildLists();
+}
+
+/* ---------------- Lens sharpness and filter stack ---------------- */
+
+const GRADE_CHIP = { 'very-sharp': 'Very sharp', sharp: 'Sharp', medium: 'Medium', soft: 'Soft', 'very-soft': 'Very soft' };
+let simpleFiltersOpen = false;
+
+// "Black mist 1/4", "ND 0.6", "Polariser"
+const filterName = x => {
+  const s = filterStrength(x);
+  return `${LensData.filterById(x.t).name}${s.label ? ' ' + s.label : ''}`;
+};
+
+function buildLensFilterControls() {
+  // Lens picker, grouped like the camera picker.
+  const sel = document.getElementById('lens');
+  const groups = [...new Set(LensData.LENSES.map(l => l.group))];
+  sel.innerHTML = groups.map(g => `<optgroup label="${g}">` + LensData.LENSES.filter(l => l.group === g)
+    .map(l => `<option value="${l.id}">${l.name}${l.mtf50 ? ` (${l.mtf50} lp/mm)` : ''}</option>`).join('') + '</optgroup>').join('');
+  sel.addEventListener('change', () => set('lens', sel.value));
+
+  const mtf = document.getElementById('lensMtf50');
+  mtf.addEventListener('change', () => {
+    if (mtf.value === '' || !isFinite(+mtf.value)) return sync();
+    set('lensMtf50', +mtf.value);
+  });
+
+  // Simple-mode chips: the five grades, plus the chosen family or custom value.
+  document.getElementById('s-lens').addEventListener('click', e => {
+    const b = e.target.closest('[data-lens]');
+    if (b) set('lens', b.dataset.lens);
+  });
+
+  for (const id of ['filter-add', 's-filter-add']) {
+    document.getElementById(id).addEventListener('click', () => {
+      if (state.filters.length >= MAX_FILTERS) return;
+      state.filters.push({ t: 'bm', v: 0.25 });
+      rebuildFilters();
+      update();
+    });
+  }
+  const edit = document.getElementById('s-filters-edit');
+  edit.addEventListener('click', () => {
+    simpleFiltersOpen = !simpleFiltersOpen;
+    syncLensFilters();
+  });
+
+  for (const id of ['effDof', 's-effDof']) {
+    const el = document.getElementById(id);
+    el.addEventListener('change', () => set('effDof', el.checked));
+  }
+}
+
+// Filter rows (type, strength, remove) in both the Advanced panel and the Simple editor.
+function rebuildFilters() {
+  // Runs at start-up before normalise(), so drop anything a link got wrong here too.
+  state.filters = (Array.isArray(state.filters) ? state.filters : []).filter(x => x && filterStrength(x)).slice(0, MAX_FILTERS);
+  // Rows are rebuilt on every change: remember which control had focus and give it back.
+  const had = document.activeElement?.closest?.('.f-list') ? document.activeElement : null;
+  const back = had && { box: had.closest('.f-list').id, i: had.dataset.i, k: had.dataset.k ?? 'del' };
+  const typeOpts = LensData.FILTERS.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
+  for (const id of ['filters', 's-filters']) {
+    const box = document.getElementById(id);
+    box.innerHTML = state.filters.map((x, i) => {
+      const type = LensData.filterById(x.t);
+      const one = type.strengths.length === 1;
+      const strengths = type.strengths.map(s => `<option value="${s.v}">${s.label || '—'}</option>`).join('');
+      return `<div class="f-row">
+        <select data-i="${i}" data-k="t" aria-label="Filter ${i + 1} type">${typeOpts}</select>
+        <select data-i="${i}" data-k="v" aria-label="Filter ${i + 1} strength" ${one ? 'disabled' : ''}>${strengths}</select>
+        <button type="button" class="icon" data-del="${i}" aria-label="Remove ${filterName(x)}">✕</button>
+        <p class="hint f-eg">e.g. ${type.example}</p>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('select').forEach(el => { el.value = String(state.filters[+el.dataset.i][el.dataset.k]); });
+    box.onchange = e => {
+      const el = e.target, x = state.filters[+el.dataset.i];
+      if (!x) return;
+      if (el.dataset.k === 't') {
+        // A new type keeps the strength if it has one with that value, else takes its second step (or only one).
+        const st = LensData.filterById(el.value).strengths;
+        x.t = el.value;
+        x.v = (st.find(s => s.v === x.v) || st[Math.min(1, st.length - 1)]).v;
+      } else {
+        x.v = +el.value;
+      }
+      rebuildFilters();
+      update();
+    };
+    box.onclick = e => {
+      const b = e.target.closest('[data-del]');
+      if (!b) return;
+      state.filters.splice(+b.dataset.del, 1);
+      rebuildFilters();
+      update();
+    };
+  }
+  if (back) {
+    const box = document.getElementById(back.box);
+    const sel = back.k === 'del' ? `[data-del="${back.i}"]` : `[data-i="${back.i}"][data-k="${back.k}"]`;
+    // After a remove, land on the row that moved up, else the add button.
+    (box.querySelector(sel) || box.querySelector('[data-del]:last-of-type') || box.parentElement.querySelector('button[id$="filter-add"]'))?.focus();
+  }
+}
+
+// Push lens and filter state into the controls that aren't rebuilt.
+function syncLensFilters() {
+  const sel = document.getElementById('lens');
+  if (document.activeElement !== sel) sel.value = state.lens;
+  document.querySelector('.lens-custom').hidden = state.lens !== 'custom';
+  const mtf = document.getElementById('lensMtf50');
+  if (document.activeElement !== mtf) mtf.value = state.lensMtf50;
+
+  const chips = LensData.GRADE_IDS.map(id => [id, GRADE_CHIP[id]]);
+  if (!GRADE_CHIP[state.lens]) {
+    chips.push([state.lens, state.lens === 'custom' ? `Custom ${state.lensMtf50} lp/mm` : LensData.lensById(state.lens).name]);
+  }
+  // Rebuild the chips only when the set changes, so a keyboard user keeps focus on the chip.
+  const box = document.getElementById('s-lens');
+  const key = chips.map(c => c.join('=')).join('|');
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = chips.map(([id, label]) => `<button type="button" class="chip" data-lens="${id}">${label}</button>`).join('');
+  }
+  box.querySelectorAll('[data-lens]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lens === state.lens)));
+
+  const n = state.filters.length;
+  document.getElementById('filter-summary').textContent = n ? state.filters.map(filterName).join(' + ') : 'None';
+  const stops = Math.round(state.filters.reduce((a, x) => a + filterStrength(x).stops, 0) * 10) / 10;
+  const loss = stops > 0 ? `Filters cost about ${stops} stops of light.` : '';
+  for (const id of ['filter-loss', 's-filter-loss']) document.getElementById(id).textContent = loss;
+  for (const id of ['filter-add', 's-filter-add']) document.getElementById(id).hidden = n >= MAX_FILTERS;
+  document.getElementById('filter-empty').hidden = n > 0;
+
+  const edit = document.getElementById('s-filters-edit');
+  edit.textContent = simpleFiltersOpen ? 'Done' : 'Edit filters';
+  edit.setAttribute('aria-expanded', String(simpleFiltersOpen));
+  document.getElementById('s-filter-box').hidden = !simpleFiltersOpen;
+
+  for (const id of ['effDof', 's-effDof']) document.getElementById(id).checked = state.effDof;
 }
 
 function addWallPoint(end) {
@@ -1575,6 +1716,7 @@ function addWallPoint(end) {
 // Lists whose length can change: custom wall points and wild walls.
 function rebuildLists() {
   for (let i = rows.length - 1; i >= 0; i--) if (rows[i].dynamic) rows.splice(i, 1);
+  rebuildFilters();
 
   const ptsBox = document.getElementById('wall-pts');
   ptsBox.innerHTML = '';
@@ -1726,6 +1868,7 @@ function sync(o) {
     : `${state.curve > 0 ? 'Concave' : 'Convex'} arc · radius ${Math.abs(shape.R).toFixed(2)} m · chord ${(2 * Math.abs(shape.R) * Math.sin(Math.abs(shape.theta) / 2)).toFixed(2)} m`;
   for (const key of ['focusAuto', 'cocAuto', 'wildOn', 'ceilOn']) document.getElementById(key).checked = state[key];
   document.getElementById('s-follow').checked = state.focusAuto;
+  syncLensFilters();
   document.body.classList.toggle('wild-on', state.wildOn);
   document.body.classList.toggle('ceil-on', state.ceilOn);
   const cocEl = document.getElementById('coc');

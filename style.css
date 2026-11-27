@@ -310,6 +310,30 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px var(
 .subgroup, .coc { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 4px; }
 .hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
 
+/* Lens sharpness and filter stack */
+.sub-title { font-weight: 600; margin: 8px 0 4px; }
+.f-list { display: grid; gap: 6px; margin: 6px 0; }
+.f-list:empty { display: none; }
+.f-row { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 34px; gap: 6px; align-items: center; }
+.f-row select {
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 6px;
+  min-height: 38px;
+}
+.f-row button.icon { min-height: 38px; }
+.f-row .f-eg { grid-column: 1 / -1; margin: -2px 0 2px; }
+.f-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.f-summary p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.f-summary button { margin: 0; flex: none; min-height: 44px; }
+.s-card .f-row select, .s-card .f-row button.icon { min-height: 44px; }
+.g-model { margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); }
+.dof-tag { font-weight: 500; }
+
 button {
   font: inherit;
   margin-top: 6px;

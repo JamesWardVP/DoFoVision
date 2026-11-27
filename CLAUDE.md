@@ -17,6 +17,7 @@ Users can:
 - drag the camera and the subject (a person), custom-wall corners, wild walls (move / turn) and the ceiling (move / resize) in the top view; in the side view, drag the camera, the talent, walls and the ceiling back / forward along the line of sight and up / down. Surfaces the line of sight misses are drawn dashed "off to the side" (or "behind the camera"); the view extends behind the camera to fit them. The flat/curved wall's back/forward offset is `wallZ`; a custom wall's points move instead.
 - drag the **near or far limit**: the focus stays, the aperture is solved to put the limit there (`Optics.stopForNearLimit` / `stopForFarLimit`) and stored de-clicked in `state.fstop` (read it through `apertureN()`; `fstopIdx` keeps the nearest third stop for the slider, and any stop control clears `fstop`); drag the **focus point** (axis marker or the end of the focus line) to move the focus. Both views.
 - set focal length, aperture, focus distance and circle of confusion
+- choose lens sharpness (`state.lens`: a grade, a cine family or `custom` with `lensMtf50`) and a filter stack (`state.filters`, up to `MAX_FILTERS` = 4, `{ t, v }`); data in `lensdata.js`. Lens, filters and diffraction always count in the moiré check; the **effective DOF** switch (`state.effDof`) also makes them spend part of the CoC (`o.cDof`, `o.noSharp`, `o.dofLabel`)
 
 ## Commands
 
@@ -44,8 +45,9 @@ If Playwright's own browser can't be installed, run with `CHROMIUM_PATH=/path/to
 
 | File | Role |
 |---|---|
-| `index.html` | Page shell: control panels, two `<canvas>` views, readouts, legend. Loads `optics.js`, then `app.js`. |
-| `optics.js` | **Pure maths, no DOM.** DOF, blur disc, inverse helpers (incl. `focusForLimits`), Bessel J1 and defocus MTF, moiré levels, curved-wall geometry, polyline walls (`polyBuild`, `polyAt`, `rayPoly`, `polyKeepInFront`), panels and rectangles, ray/wall and ray/rectangle intersection, keep-in-front constraints. Works in the browser (global `Optics`) and in Node (`module.exports`). |
+| `index.html` | Page shell: control panels, two `<canvas>` views, readouts, legend. Loads `optics.js`, `lensdata.js`, then `app.js`. |
+| `lensdata.js` | Lens sharpness (grades, cine families, MTF50 lp/mm) and filter data (veil, blur in arcmin, stops). All approximate; sources in comments. Global `LensData` / `module.exports`. |
+| `optics.js` | **Pure maths, no DOM.** Lens, diffraction and filter MTFs (`systemContrast`), equivalent blurs (`fixedBlur`), effective DOF (`dofEff`, `peakStop`, `stopForLimitEff`). DOF, blur disc, inverse helpers (incl. `focusForLimits`), Bessel J1 and defocus MTF, moiré levels, curved-wall geometry, polyline walls (`polyBuild`, `polyAt`, `rayPoly`, `polyKeepInFront`), panels and rectangles, ray/wall and ray/rectangle intersection, keep-in-front constraints. Works in the browser (global `Optics`) and in Node (`module.exports`). |
 | `app.js` | State, scene analysis, canvas drawing, readouts and guidance, controls, dragging, URL-hash persistence. |
 | `style.css` | Layout and theme. Colours are CSS custom properties on `:root`, with dark-mode overrides. The canvases read them via `readColors()`. |
 | `tests/optics.test.js` | `node:test` unit tests for `optics.js`. |
@@ -86,7 +88,9 @@ saveHash()       debounced; writes every DEFAULTS key into location.hash
 - When `focusAuto` is on, `compute()` overwrites `state.focus` with the subject distance. Moving the focus slider turns it off.
 - New colours need a token on `:root`, plus both dark-mode blocks in `style.css`, plus the name added in `readColors()`.
 - Layout must still work at 390 px width with no horizontal scroll. The smoke test checks this.
-- The moiré disc MTF has side lobes, so a slightly *more* blurred area can show a weak warning again. That is intended. Lens MTF and OLPF are not modelled, so the estimate is conservative.
+- The moiré disc MTF has side lobes, so a slightly *more* blurred area can show a weak warning again. That is intended. The moiré contrast includes the lens, diffraction and filters (`Optics.systemContrast`); OLPF is not modelled. The safe stop still uses the defocus-only formula, which stays safe because the other factors only lower contrast.
+- The effective DOF peaks at one stop (diffraction grows with N). Solve limits with `Optics.stopForLimitEff` (wide side of the peak), never with a fixed-point loop. With `o.noSharp`, near = far = s internally so the views draw; readouts show "—".
+- `lensdata.js` loads between `optics.js` and `app.js`; the Virtual Film Tools sync script copies it too.
 
 ## Ideas not done yet
 

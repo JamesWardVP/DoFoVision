@@ -362,6 +362,78 @@ async function launch() {
     await p.close();
   }
 
+  console.log('Lens and filter controls');
+  {
+    const { p, errs } = await openAt('#mode=advanced');
+    await p.selectOption('#lens', 'cooke-s4');
+    check(await p.evaluate(() => state.lens) === 'cooke-s4', 'choosing a lens family sets the lens');
+    await p.selectOption('#lens', 'custom');
+    check(await p.isVisible('#lensMtf50'), 'Custom shows the MTF50 entry in Advanced');
+    await p.fill('#lensMtf50', '55'); await p.press('#lensMtf50', 'Enter');
+    check(await p.evaluate(() => state.lensMtf50) === 55, 'typing an MTF50 sets it');
+    check((await p.$$eval('#lens option', os => os.map(o => o.value))).includes('custom'), 'Advanced lens list has Custom');
+
+    for (let i = 0; i < 4; i++) await p.click('#filter-add');
+    check(await p.evaluate(() => state.filters.length) === 4 && await p.locator('#filters .f-row').count() === 4, '"+ Add filter" four times gives 4 rows');
+    check(!(await p.isVisible('#filter-add')), '"+ Add filter" hides at 4 filters');
+    await p.click('#filters .f-row:nth-child(2) [data-del]');
+    check(await p.evaluate(() => state.filters.length) === 3, 'Remove takes one filter away');
+    await p.evaluate(() => { state.filters = [{ t: 'nd', v: 0.6 }, { t: 'pol', v: 1 }]; rebuildFilters(); update(); });
+    check((await p.textContent('#filter-loss')).includes('3.5 stops'), `ND 0.6 + polariser shows 3.5 stops (${await p.textContent('#filter-loss')})`);
+    await p.selectOption('#filters .f-row:nth-child(1) [data-k="t"]', 'bm');
+    const f0 = await p.evaluate(() => ({ ...state.filters[0], ok: LensData.filterById('bm').strengths.some(s => s.v === state.filters[0].v) }));
+    check(f0.t === 'bm' && f0.ok, `changing a filter type picks a valid strength (${f0.t}:${f0.v})`);
+    const remLabel = await p.getAttribute('#filters .f-row:nth-child(1) [data-del]', 'aria-label');
+    check(/^Remove Black mist/.test(remLabel || ''), `remove buttons are named ("${remLabel}")`);
+
+    await p.click('label:has(#effDof)');
+    check(await p.evaluate(() => state.effDof) === true, 'the Advanced switch turns on the effective DOF');
+
+    // Hash round trip
+    await p.waitForTimeout(400);
+    const hash = await p.evaluate(() => location.hash);
+    const again = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    await again.goto(pageUrl(hash)); await again.waitForTimeout(200);
+    const st2 = await again.evaluate(() => ({ lens: state.lens, m: state.lensMtf50, f: state.filters, e: state.effDof }));
+    check(st2.lens === 'custom' && st2.m === 55 && st2.f.length === 2 && st2.f[0].t === 'bm' && st2.e === true, 'reload keeps lens, filters and toggle');
+    await again.close();
+    check(errs.length === 0, `no script errors using the controls ${errs.length ? JSON.stringify(errs) : ''}`);
+    await p.close();
+  }
+  {
+    const { p, errs } = await openAt('#mode=simple&lens=cooke-s4', 390);
+    const chips = await p.$$eval('#s-lens [data-lens]', bs => bs.map(b => [b.dataset.lens, b.getAttribute('aria-pressed')]));
+    check(chips.some(([id, on]) => id === 'cooke-s4' && on === 'true'), 'Simple: a chosen family shows as a selected chip');
+    await p.click('#s-lens [data-lens="soft"]');
+    check(await p.evaluate(() => state.lens) === 'soft', 'Simple: a grade chip sets the lens');
+    check(!(await p.$$eval('#s-lens [data-lens]', bs => bs.map(b => b.dataset.lens))).includes('cooke-s4'), 'Simple: the family chip goes once a grade is chosen');
+    check((await p.textContent('#filter-summary')).includes('None'), 'Simple: filter summary says None');
+    await p.click('#s-filters-edit');
+    for (let i = 0; i < 4; i++) await p.click('#s-filter-add');
+    check(await p.evaluate(() => state.filters.length) === 4, 'Simple: the inline editor adds filters');
+    check(!(await p.textContent('#filter-summary')).includes('None'), 'Simple: the summary lists the filters');
+    await p.click('label:has(#s-effDof)');
+    check(await p.evaluate(() => state.effDof) === true, 'Simple: the switch turns on the effective DOF');
+    // Keyboard: focus stays on the chip or select that was used.
+    await p.focus('#s-lens [data-lens="medium"]'); await p.keyboard.press('Enter');
+    check(await p.evaluate(() => document.activeElement?.dataset?.lens) === 'medium', 'keyboard: focus stays on the lens chip after choosing it');
+    await p.focus('#s-filters .f-row:nth-child(1) [data-k="v"]');
+    await p.selectOption('#s-filters .f-row:nth-child(1) [data-k="v"]', '0.5');
+    const fa = await p.evaluate(() => { const e = document.activeElement; return [e?.closest('#s-filters') !== null, e?.dataset?.k, e?.dataset?.i]; });
+    check(fa[0] && fa[1] === 'v' && fa[2] === '0', `keyboard: focus stays on the filter strength after changing it (${fa})`);
+    const sw = await p.evaluate(() => document.documentElement.scrollWidth);
+    check(sw <= 390, `Simple 390 px with 4 filters open: no horizontal scroll (${sw}px)`);
+    await p.screenshot({ path: path.join(shotDir, 'filters-phone.png'), fullPage: true });
+    check(errs.length === 0, `Simple: no script errors ${errs.length ? JSON.stringify(errs) : ''}`);
+    await p.close();
+  }
+  {
+    const { p } = await openAt('#mode=simple');
+    check(!(await p.$$eval('#lens option', os => os.map(o => o.value).filter(v => v === 'custom'))).length || !(await p.isVisible('#lens')),
+      'Simple: no Custom MTF50 entry');
+    await p.close();
+  }
+
   await browser.close();
   console.log(failures ? `\n${failures} check(s) failed` : `\nAll checks passed. Screenshots in screenshots/`);
   process.exit(failures ? 1 : 0);
