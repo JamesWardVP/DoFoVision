@@ -183,3 +183,13 @@ before; this is accepted, because the old perfect-lens result overstated it.
 - Layout details within the existing panels, copy wording beyond the labels above.
 - Test cases (independent derivations for every new formula), smoke-test additions.
 - Code structure inside `optics.js` and `app.js`, following CLAUDE.md.
+
+## Grades scale with sensor size (decided by the user, 2026-11-27)
+
+The final review found that, with the effective DOF on, small sensors showed
+"nothing sharp" for most lenses: the grades were fixed lp/mm values while the auto
+CoC shrinks with the sensor. The five generic grades now describe the look relative
+to the frame: their values are for full frame (36 × 24 mm) and scale by the ratio of
+diagonals (`LensData.mtf50For`). Cine lens families are real lenses and keep their own
+values; a custom MTF50 is used as typed. The lens picker shows lp/mm only for
+families, and a hint under it gives the chosen grade's value on the current sensor.

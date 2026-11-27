@@ -114,7 +114,20 @@ const LensData = (() => {
   const lensById = id => LENSES.find(l => l.id === id);
   const filterById = id => FILTERS.find(f => f.id === id);
 
-  return { LENSES, GRADE_IDS, DEFAULT_LENS, FILTERS, lensById, filterById };
+  /*
+   * The generic grades describe the look relative to the frame, so their lp/mm
+   * values are for full frame and scale with the sensor diagonal: a "Sharp" lens on
+   * a 2/3-inch camera resolves about 4× more per mm. Families are real lenses and
+   * keep their own values; custom is taken as typed.
+   */
+  const REF_DIAG_MM = Math.hypot(36, 24);
+  function mtf50For(id, diagMm, customMtf50) {
+    if (id === 'custom') return customMtf50;
+    const l = lensById(id);
+    return GRADE_IDS.includes(id) ? (l.mtf50 * REF_DIAG_MM) / diagMm : l.mtf50;
+  }
+
+  return { LENSES, GRADE_IDS, DEFAULT_LENS, FILTERS, REF_DIAG_MM, lensById, filterById, mtf50For };
 })();
 
 if (typeof module !== 'undefined') module.exports = LensData;

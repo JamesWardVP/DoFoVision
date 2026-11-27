@@ -361,3 +361,13 @@ test('peakStop maximises N·c_eff even when the far limit is already infinite', 
   assert.equal(r.clamped, false);
   close(O.dofEff(f, r.N, c, s, bFixAt(r.N)).near, 2.4, 1e-6, 'near lands on 2.4 m');
 });
+
+test('contrastModel gives the same contrast as systemContrast, with the fixed parts worked out once', () => {
+  const opts = { nu50: 55, N: 2, veils: [0.1, 0.05], filterBlurs: [0.004, 0] };
+  const at = O.contrastModel(opts);
+  for (const nu of [5, 20, 60, 140]) {
+    for (const defocus of [0, 0.01, 0.05]) {
+      close(at(nu, defocus), O.systemContrast(nu, { ...opts, defocus }), 1e-12, `nu ${nu} defocus ${defocus}`);
+    }
+  }
+});

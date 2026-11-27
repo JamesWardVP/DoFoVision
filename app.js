@@ -285,7 +285,7 @@ function compute() {
 
   // Lens, filters and diffraction (blurs in mm on the sensor).
   const lens = LensData.lensById(state.lens);
-  const nu50 = state.lens === 'custom' ? state.lensMtf50 : lens.mtf50;
+  const nu50 = LensData.mtf50For(state.lens, Math.hypot(sen.w, sen.h), state.lensMtf50);
   const filters = state.filters.map(x => ({ type: LensData.filterById(x.t), ...filterStrength(x) }));
   const filterBlursMm = filters.map(x => Optics.filterBlur(x.arcmin, fmm));
   const veils = filters.map(x => x.veil);
@@ -311,6 +311,7 @@ function compute() {
     cb, sen, fmm, f, cocMm, c, N, s, H, near, far, hfov, vfov,
     lens, nu50, filters, filterBlursMm, veils, lightLossStops, bFixMm,
     effective, cDof, noSharp, dofLabel,
+    contrastAt: Optics.contrastModel({ nu50, N, veils, filterBlurs: filterBlursMm }),
     th: Math.tan(hfov / 2), tv: Math.tan(vfov / 2),
     shape: wallShape(),
     v: Optics.imageDistance(f, s), // lens-to-sensor distance (m)
@@ -354,7 +355,7 @@ function evalWallPoint(wp, o) {
 
 // Moiré estimate at a surface point: image the LED pitch along both grid axes,
 // compare with the sensor photosite pitch, and take the grid contrast left after
-// defocus, lens, diffraction and the filter stack (Optics.systemContrast).
+// defocus, lens, diffraction and the filter stack (Optics.contrastModel).
 function moireAt(wp, o, depth) {
   const blurMm = Optics.blurDiameter(o.f, o.N, o.s, depth) * 1000;
   const pitchM = wp.pitchM ?? o.pitchM;
@@ -364,8 +365,7 @@ function moireAt(wp, o, depth) {
     const s1 = toSensor(vadd(wp.p, vmul(axis, pitchM)), o);
     if (!s0 || !s1) continue;
     const pImgMm = Math.hypot(s1.x - s0.x, s1.y - s0.y) * 1000;
-    const contrast = Optics.systemContrast(1 / pImgMm,
-      { defocus: blurMm, nu50: o.nu50, N: o.N, veils: o.veils, filterBlurs: o.filterBlursMm });
+    const contrast = o.contrastAt(1 / pImgMm, blurMm);
     const m = Optics.moireLevel(pImgMm, o.photositeMm, blurMm, contrast);
     if (!worst || m.level > worst.level || (m.level === worst.level && m.contrast > worst.contrast)) {
       worst = { ...m, pImgMm };
@@ -908,7 +908,7 @@ function drawTop(o) {
     label(ctx, text, lx, ly, colors[kind], perp.x * sideSign >= 0 ? 'left' : 'right');
     if (grab) H.push({ id: kind, x, y });
   };
-  if (adv) tag(o.H, 'hyper', 'Hyperfocal ' + fmtM(o.H), 1, false);
+  if (adv && isFinite(o.H)) tag(o.H, 'hyper', 'Hyperfocal ' + fmtM(o.H), 1, false);
   if (isFinite(o.far)) tag(o.far, 'far', 'Far ' + fmtM(o.far), -1, true);
   tag(o.near, 'near', 'Near ' + fmtM(o.near), 1, true);
   tag(o.s, 'focus', '', 1, true); // the point of focus on the lens axis
@@ -1185,7 +1185,7 @@ function drawSide(o) {
     ctx.globalAlpha = 1;
     if (grab) HS.push({ id: kind, x, y });
   };
-  tag(o.H, 'hyper', 'Hyperfocal', -14, false);
+  if (isFinite(o.H)) tag(o.H, 'hyper', 'Hyperfocal', -14, false);
   if (isFinite(o.far)) tag(o.far, 'far', 'Far', 16, true);
   tag(o.near, 'near', 'Near', 16, true);
   tag(o.s, 'focus', '', 0, true); // the point of focus on the lens axis
@@ -1585,13 +1585,14 @@ function buildLensFilterControls() {
   const sel = document.getElementById('lens');
   const groups = [...new Set(LensData.LENSES.map(l => l.group))];
   sel.innerHTML = groups.map(g => `<optgroup label="${g}">` + LensData.LENSES.filter(l => l.group === g)
-    .map(l => `<option value="${l.id}">${l.name}${l.mtf50 ? ` (${l.mtf50} lp/mm)` : ''}</option>`).join('') + '</optgroup>').join('');
+    .map(l => `<option value="${l.id}">${l.name}${l.mtf50 && !LensData.GRADE_IDS.includes(l.id) ? ` (${l.mtf50} lp/mm)` : ''}</option>`).join('') + '</optgroup>').join('');
   sel.addEventListener('change', () => set('lens', sel.value));
 
   const mtf = document.getElementById('lensMtf50');
+  // Show the value actually used (clamped, rounded) once the entry is committed.
   mtf.addEventListener('change', () => {
-    if (mtf.value === '' || !isFinite(+mtf.value)) return sync();
-    set('lensMtf50', +mtf.value);
+    if (mtf.value !== '' && isFinite(+mtf.value)) set('lensMtf50', +mtf.value);
+    mtf.value = state.lensMtf50;
   });
 
   // Simple-mode chips: the five grades, plus the chosen family or custom value.
@@ -1679,6 +1680,14 @@ function syncLensFilters() {
   document.querySelector('.lens-custom').hidden = state.lens !== 'custom';
   const mtf = document.getElementById('lensMtf50');
   if (document.activeElement !== mtf) mtf.value = state.lensMtf50;
+  // Generic grades scale with the sensor: say what the chosen one means on this one.
+  const eq = document.getElementById('lens-eq');
+  eq.hidden = !LensData.GRADE_IDS.includes(state.lens);
+  if (!eq.hidden) {
+    const sen = sensor();
+    const nu = LensData.mtf50For(state.lens, Math.hypot(sen.w, sen.h), state.lensMtf50);
+    eq.textContent = `${LensData.lensById(state.lens).name} ≈ ${Math.round(nu)} lp/mm on this sensor (grades scale with sensor size).`;
+  }
 
   const chips = LensData.GRADE_IDS.map(id => [id, GRADE_CHIP[id]]);
   if (!GRADE_CHIP[state.lens]) {

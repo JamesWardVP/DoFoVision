@@ -162,6 +162,19 @@ const Optics = (() => {
     return m;
   }
 
+  // systemContrast for one lens, stop and filter stack: (nu, defocus) => contrast.
+  // The wide-open MTF50 and the veil product are worked out once, for per-sample use.
+  function contrastModel({ nu50, N, veils = [], filterBlurs = [] }) {
+    const nu50N = wideOpenMtf50(nu50, N);
+    const veil = veils.reduce((m, k) => m * (1 - k) * GLASS_FACTOR, 1);
+    const blurs = filterBlurs.filter(b => b > 0);
+    return (nu, defocus) => {
+      let m = defocusContrast(defocus, 1 / nu) * lensMtf(nu, nu50N) * diffractionMtf(nu, N) * veil;
+      for (const b of blurs) m *= defocusContrast(b, 1 / nu);
+      return m;
+    };
+  }
+
   // Blur that the lens, diffraction and filters add everywhere (mm), root-sum-square.
   function fixedBlur({ nu50, N, filterBlurs = [] }) {
     let sq = mtf50Blur(wideOpenMtf50(nu50, N)) ** 2 + diffractionBlur(N) ** 2;
@@ -454,7 +467,7 @@ const Optics = (() => {
     dof, blurDiameter, imageDistance, stopForFarLimit, stopForNearLimit, maxFocusForFarLimit, focusForLimits,
     besselJ1, defocusContrast, moireLevel, SAFE_BLUR_RATIO, BAYER_LIMIT,
     LAMBDA_MM, GLASS_FACTOR, lensMtf, mtf50Blur, wideOpenMtf50, diffractionMtf, diffractionBlur,
-    filterBlur, systemContrast, fixedBlur, effectiveCoc, dofEff, peakStop, stopForLimitEff,
+    filterBlur, systemContrast, contrastModel, fixedBlur, effectiveCoc, dofEff, peakStop, stopForLimitEff,
     wallShape, wallPlan, wallU, rayWall, frontClearance, keepInFront,
     polyBuild, polyAt, rayPoly, polyClearance, polyKeepInFront, arcPoints, panelPoints,
     rectCorners, rayConvexInterval,

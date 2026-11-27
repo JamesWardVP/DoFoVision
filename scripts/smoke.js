@@ -361,13 +361,53 @@ async function launch() {
     check(r.tile.includes('Lens + filter softness'), 'advanced: "Lens + filter softness" tile');
     // Past the peak stop the LED is soft because diffraction shrank the DOF: the tip must say open up.
     const t = await p.evaluate(() => {
-      Object.assign(state, structuredClone(DEFAULTS), { mode: 'advanced', effDof: true, camX: 0, camZ: 3.4, camY: 2, aimH: 2, subX: 0, subZ: 2,
+      Object.assign(state, structuredClone(DEFAULTS), { mode: 'advanced', effDof: true, lens: 'ultra-prime', camX: 0, camZ: 3.4, camY: 2, aimH: 2, subX: 0, subZ: 2,
         focusAuto: false, focus: 3, focal: 50, cocAuto: false, coc: 0.019, fstopIdx: FSTOPS.indexOf(16) });
       normalise(); const o = compute();
       return { D: o.wall.minDepth, far: o.far, hot: o.wall.inFocus, tips: guidance(o).join(' ') };
     });
     check(t.hot === 0 && /Opening up/.test(t.tips) && !/Stopping down past/.test(t.tips) && !/f\/0/.test(t.tips),
       `past the peak stop the tip says to open up (D ${t.D.toFixed(2)} m, far ${t.far.toFixed(2)} m): ${t.tips.replace(/<[^>]+>/g, '').slice(0, 120)}`);
+    await p.close();
+  }
+
+  console.log('Grades scale with sensor size');
+  {
+    const { p, errs } = await openAt('#mode=advanced&body=two-thirds&cocAuto=1&lens=sharp&fstopIdx=12&effDof=1');
+    const r = await p.evaluate(() => ({
+      noSharp: lastO.noSharp, nu50: lastO.nu50,
+      grades: [...document.querySelectorAll('#lens option')].filter(o => LensData.GRADE_IDS.includes(o.value)).map(o => o.textContent),
+      family: document.querySelector('#lens option[value="master-prime"]').textContent,
+      eq: document.getElementById('lens-eq').textContent, eqHidden: document.getElementById('lens-eq').hidden,
+    }));
+    check(!r.noSharp, `2/3-inch, Sharp grade, f/4, effective DOF: something is sharp (MTF50 ${r.nu50.toFixed(0)} lp/mm)`);
+    check(r.grades.every(t => !/lp\/mm/.test(t)), `grade names carry no fixed lp/mm (${r.grades.join(', ')})`);
+    check(/88 lp\/mm/.test(r.family), `families keep their own lp/mm (${r.family})`);
+    check(!r.eqHidden && /≈ 2\d\d lp\/mm on this sensor/.test(r.eq), `the grade's value on this sensor is shown ("${r.eq}")`);
+    await p.selectOption('#lens', 'master-prime');
+    check(await p.evaluate(() => document.getElementById('lens-eq').hidden), 'the sensor value hides for a lens family');
+    check(errs.length === 0, 'no script errors with a small sensor');
+    await p.close();
+  }
+
+  console.log('Small fixes');
+  {
+    const { p, errs } = await openAt('#mode=advanced&lens=custom');
+    await p.fill('#lensMtf50', '0'); await p.press('#lensMtf50', 'Tab');
+    const v = await p.evaluate(() => [state.lensMtf50, document.getElementById('lensMtf50').value]);
+    check(v[0] === 5 && v[1] === '5', `an out-of-range MTF50 shows the value used after leaving the box (${v})`);
+    await p.fill('#lensMtf50', ''); await p.press('#lensMtf50', 'Tab');
+    check(await p.inputValue('#lensMtf50') === '5', 'an empty MTF50 box shows the value used again');
+    // Nothing sharp: the hyperfocal marker has no finite place and is not drawn.
+    const labels = await p.evaluate(() => {
+      Object.assign(state, { body: 's35', cocAuto: true, lens: 'sharp', fstopIdx: FSTOPS.length - 1, effDof: true });
+      normalise(); const seen = []; const orig = label;
+      label = (ctx, text, ...rest) => { seen.push(text); return orig(ctx, text, ...rest); };
+      try { update(); } finally { label = orig; }
+      return { noSharp: lastO.noSharp, seen };
+    });
+    check(labels.noSharp && !labels.seen.some(t => /Hyperfocal/.test(t)), `nothing sharp: no hyperfocal marker (labels: ${labels.seen.filter(t => t).slice(0, 6).join(', ')})`);
+    check(errs.length === 0, 'no script errors');
     await p.close();
   }
 

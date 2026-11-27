@@ -46,7 +46,7 @@ If Playwright's own browser can't be installed, run with `CHROMIUM_PATH=/path/to
 | File | Role |
 |---|---|
 | `index.html` | Page shell: control panels, two `<canvas>` views, readouts, legend. Loads `optics.js`, `lensdata.js`, then `app.js`. |
-| `lensdata.js` | Lens sharpness (grades, cine families, MTF50 lp/mm) and filter data (veil, blur in arcmin, stops). All approximate; sources in comments. Global `LensData` / `module.exports`. |
+| `lensdata.js` | Lens sharpness (grades, cine families, MTF50 lp/mm; `mtf50For` scales the grades from full frame by sensor diagonal, families and custom stay as given) and filter data (veil, blur in arcmin, stops). All approximate; sources in comments. Global `LensData` / `module.exports`. |
 | `optics.js` | **Pure maths, no DOM.** Lens, diffraction and filter MTFs (`systemContrast`), equivalent blurs (`fixedBlur`), effective DOF (`dofEff`, `peakStop`, `stopForLimitEff`). DOF, blur disc, inverse helpers (incl. `focusForLimits`), Bessel J1 and defocus MTF, moiré levels, curved-wall geometry, polyline walls (`polyBuild`, `polyAt`, `rayPoly`, `polyKeepInFront`), panels and rectangles, ray/wall and ray/rectangle intersection, keep-in-front constraints. Works in the browser (global `Optics`) and in Node (`module.exports`). |
 | `app.js` | State, scene analysis, canvas drawing, readouts and guidance, controls, dragging, URL-hash persistence. |
 | `style.css` | Layout and theme. Colours are CSS custom properties on `:root`, with dark-mode overrides. The canvases read them via `readColors()`. |

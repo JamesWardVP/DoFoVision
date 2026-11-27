@@ -73,3 +73,18 @@ test('mist filters mostly veil, nets and soft effects mostly blur', () => {
   assert.ok(top('bm').veil >= 0.3 && top('bm').veil <= 0.45, 'black mist 2 veil in 0.3–0.45');
   assert.ok(L.filterById('bm').strengths[0].veil <= 0.05, 'black mist 1/8 barely changes moiré');
 });
+
+test('grades scale with sensor size (full-frame reference); families and custom do not', () => {
+  const ff = Math.hypot(36, 24), s35 = Math.hypot(24.89, 18.66), two3 = 11;
+  assert.ok(Math.abs(L.REF_DIAG_MM - ff) < 1e-9);
+  assert.equal(L.mtf50For('sharp', ff, 40), 70);
+  assert.ok(Math.abs(L.mtf50For('sharp', s35, 40) - 70 * ff / s35) < 1e-9);
+  assert.ok(Math.abs(L.mtf50For('very-soft', two3, 40) - 22 * ff / two3) < 1e-9);
+  assert.equal(L.mtf50For('master-prime', two3, 40), 88);
+  assert.equal(L.mtf50For('custom', two3, 40), 40);
+  // Grades reach full sharpness (blur below the auto CoC) the same way on every format.
+  for (const d of [ff, s35, 17.3, two3]) {
+    const blur = 2.215 / (Math.PI * L.mtf50For('soft', d, 40));
+    assert.ok(blur < d / 1500, `soft grade sharp on ${d.toFixed(1)} mm diagonal`);
+  }
+});
