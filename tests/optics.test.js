@@ -294,3 +294,47 @@ test('fixedBlur adds lens, diffraction and filter blur root-sum-square', () => {
   assert.equal(O.effectiveCoc(0.02, 0.03), 0);
   assert.equal(O.effectiveCoc(0.02, 0.02), 0);
 });
+
+/* ---------------- Effective DOF ---------------- */
+
+test('dofEff with no fixed blur is the standard DOF', () => {
+  const a = O.dofEff(0.035, 8, 0.000025, 5, 0);
+  const b = O.dof(0.035, 8, 0.000025, 5);
+  close(a.near, b.near, 1e-12); close(a.far, b.far, 1e-9); close(a.H, b.H, 1e-12);
+  close(a.cEff, 0.000025, 1e-15);
+});
+
+test('dofEff spends the fixed blur from the CoC (3-4-5)', () => {
+  const a = O.dofEff(0.035, 8, 0.000025, 5, 0.000015);
+  const b = O.dof(0.035, 8, 0.00002, 5);
+  close(a.near, b.near, 1e-9); close(a.far, b.far, 1e-9);
+  assert.equal(O.dofEff(0.035, 8, 0.00002, 5, 0.00002), null);
+  assert.equal(O.dofEff(0.035, 8, 0.00002, 5, 0.00003), null);
+});
+
+test('stopForLimitEff with a constant fixed blur equals the standard solve with c_eff', () => {
+  const bFixAt = () => 0.000015;
+  const r = O.stopForLimitEff('near', 0.05, 0.000025, 3, 2.5, bFixAt, 1, 22);
+  close(r.N, O.stopForNearLimit(0.05, 0.00002, 3, 2.5), 1e-6);
+  assert.equal(r.clamped, false);
+  const q = O.stopForLimitEff('far', 0.05, 0.000025, 3, 4, bFixAt, 1, 22);
+  close(q.N, O.stopForFarLimit(0.05, 0.00002, 3, 4), 1e-6);
+});
+
+test('with diffraction the effective DOF peaks strictly inside the stop range', () => {
+  const f = 0.035, c = 0.0000207, s = 3;
+  const bFixAt = N => O.diffractionBlur(N) / 1000;
+  const p = O.peakStop(f, c, s, bFixAt, 1, 22);
+  assert.ok(p > 1 && p < 22, `peak ${p}`);
+  const span = N => { const d = O.dofEff(f, N, c, s, bFixAt(N)); return d ? d.far - d.near : -1; };
+  assert.ok(span(p) >= span(p * 1.1) - 1e-12 && span(p) >= span(p / 1.1) - 1e-12, 'a maximum');
+});
+
+test('a near limit no stop can reach clamps at the peak stop (finite)', () => {
+  const f = 0.035, c = 0.0000207, s = 3;
+  const bFixAt = N => O.diffractionBlur(N) / 1000;
+  const r = O.stopForLimitEff('near', f, c, s, 0.3, bFixAt, 1, 22);
+  assert.equal(r.clamped, true);
+  assert.ok(Number.isFinite(r.N));
+  close(r.N, O.peakStop(f, c, s, bFixAt, 1, 22), 1e-9);
+});

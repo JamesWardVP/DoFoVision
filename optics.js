@@ -171,6 +171,81 @@ const Optics = (() => {
   // The part of the CoC left for defocus once a fixed blur is spent: √(c² − b²), 0 if none.
   const effectiveCoc = (c, bFix) => (bFix >= c ? 0 : Math.sqrt(c * c - bFix * bFix));
 
+  /*
+   * Effective depth of field (metres throughout, like dof()). A point is sharp when
+   * √(defocus² + bFix²) ≤ c, i.e. defocus ≤ c_eff, so the limits are the standard
+   * ones with c_eff. Null when the fixed blur alone uses up the CoC.
+   */
+  function dofEff(f, N, c, s, bFix) {
+    const cEff = effectiveCoc(c, bFix);
+    if (cEff <= 0) return null;
+    return { ...dof(f, N, cEff, s), cEff };
+  }
+
+  // Near and far limits at N; a "nothing sharp" stop has zero depth at s.
+  function effLimits(f, c, s, N, bFixAt) {
+    const d = dofEff(f, N, c, s, bFixAt(N));
+    return d ? { near: d.near, far: d.far } : { near: s, far: s };
+  }
+  const effSpan = (f, c, s, N, bFixAt) => { const l = effLimits(f, c, s, N, bFixAt); return l.far - l.near; };
+
+  /*
+   * f-number in [Nmin, Nmax] with the largest effective depth of field. As N grows,
+   * the defocus share of the DOF grows but diffraction shrinks c_eff, so the DOF
+   * rises, peaks and falls. A log-spaced scan finds the best sample, then a
+   * golden-section search refines it between its neighbours. Ties (an infinite far
+   * limit) go to the smaller N.
+   */
+  function peakStop(f, c, s, bFixAt, Nmin, Nmax) {
+    const n = 120, lo = Math.log(Nmin), hi = Math.log(Nmax);
+    const at = i => Math.exp(lo + ((hi - lo) * i) / n);
+    let best = 0, bestV = -Infinity;
+    for (let i = 0; i <= n; i++) {
+      const v = effSpan(f, c, s, at(i), bFixAt);
+      if (v > bestV) { best = i; bestV = v; }
+    }
+    if (bestV === Infinity) {
+      // Smallest N whose far limit is infinite: bisect between the last finite sample and it.
+      if (best === 0) return Nmin;
+      let a = Math.log(at(best - 1)), b = Math.log(at(best));
+      for (let k = 0; k < 60; k++) {
+        const m = (a + b) / 2;
+        if (effSpan(f, c, s, Math.exp(m), bFixAt) === Infinity) b = m; else a = m;
+      }
+      return Math.exp(b);
+    }
+    let a = Math.log(at(Math.max(0, best - 1))), b = Math.log(at(Math.min(n, best + 1)));
+    const g = (Math.sqrt(5) - 1) / 2;
+    let x1 = b - g * (b - a), x2 = a + g * (b - a);
+    let v1 = effSpan(f, c, s, Math.exp(x1), bFixAt), v2 = effSpan(f, c, s, Math.exp(x2), bFixAt);
+    for (let k = 0; k < 60; k++) {
+      if (v1 >= v2) { b = x2; x2 = x1; v2 = v1; x1 = b - g * (b - a); v1 = effSpan(f, c, s, Math.exp(x1), bFixAt); }
+      else { a = x1; x1 = x2; v1 = v2; x2 = a + g * (b - a); v2 = effSpan(f, c, s, Math.exp(x2), bFixAt); }
+    }
+    return Math.exp((a + b) / 2);
+  }
+
+  /*
+   * f-number that puts the effective near (which = 'near') or far ('far') limit on d,
+   * focus unchanged. Only the wide side of the peak is searched, where the near limit
+   * falls and the far limit rises as N grows, so bisection on log N is safe. A target
+   * past what the peak can give returns the peak; one even wide open can't give
+   * returns Nmin. Both come back with clamped: true.
+   */
+  function stopForLimitEff(which, f, c, s, d, bFixAt, Nmin, Nmax) {
+    const peak = peakStop(f, c, s, bFixAt, Nmin, Nmax);
+    // g(N) > 0 while the limit has not yet reached d.
+    const g = N => { const l = effLimits(f, c, s, N, bFixAt); return which === 'near' ? l.near - d : d - l.far; };
+    if (g(peak) > 0) return { N: peak, clamped: true };
+    if (g(Nmin) <= 0) return { N: Nmin, clamped: true };
+    let a = Math.log(Nmin), b = Math.log(peak);
+    for (let k = 0; k < 80; k++) {
+      const m = (a + b) / 2;
+      if (g(Math.exp(m)) > 0) a = m; else b = m;
+    }
+    return { N: Math.exp((a + b) / 2), clamped: false };
+  }
+
   /* ---------------- LED wall geometry (plan view) ---------------- */
   /*
    * The wall is an arc of length W (panels bend, they don't stretch) spanning a total
@@ -387,7 +462,7 @@ const Optics = (() => {
     dof, blurDiameter, imageDistance, stopForFarLimit, stopForNearLimit, maxFocusForFarLimit, focusForLimits,
     besselJ1, defocusContrast, moireLevel, SAFE_BLUR_RATIO, BAYER_LIMIT,
     LAMBDA_MM, GLASS_FACTOR, lensMtf, mtf50Blur, wideOpenMtf50, diffractionMtf, diffractionBlur,
-    filterBlur, systemContrast, fixedBlur, effectiveCoc,
+    filterBlur, systemContrast, fixedBlur, effectiveCoc, dofEff, peakStop, stopForLimitEff,
     wallShape, wallPlan, wallU, rayWall, frontClearance, keepInFront,
     polyBuild, polyAt, rayPoly, polyClearance, polyKeepInFront, arcPoints, panelPoints,
     rectCorners, rayConvexInterval,
