@@ -1688,7 +1688,7 @@ function syncLensFilters() {
   const n = state.filters.length;
   document.getElementById('filter-summary').textContent = n ? state.filters.map(filterName).join(' + ') : 'None';
   const stops = Math.round(state.filters.reduce((a, x) => a + filterStrength(x).stops, 0) * 10) / 10;
-  const loss = stops > 0 ? `Filters cost about ${stops} stops of light.` : '';
+  const loss = stops > 0 ? `Filters cost about ${stops} ${stops === 1 ? 'stop' : 'stops'} of light.` : '';
   for (const id of ['filter-loss', 's-filter-loss']) document.getElementById(id).textContent = loss;
   for (const id of ['filter-add', 's-filter-add']) document.getElementById(id).hidden = n >= MAX_FILTERS;
   document.getElementById('filter-empty').hidden = n > 0;

@@ -380,6 +380,11 @@ async function launch() {
     check(await p.evaluate(() => state.filters.length) === 3, 'Remove takes one filter away');
     await p.evaluate(() => { state.filters = [{ t: 'nd', v: 0.6 }, { t: 'pol', v: 1 }]; rebuildFilters(); update(); });
     check((await p.textContent('#filter-loss')).includes('3.5 stops'), `ND 0.6 + polariser shows 3.5 stops (${await p.textContent('#filter-loss')})`);
+    await p.evaluate(() => { state.filters = [{ t: 'nd', v: 0.3 }]; rebuildFilters(); update(); });
+    check((await p.textContent('#filter-loss')) === 'Filters cost about 1 stop of light.', `one stop is singular (${await p.textContent('#filter-loss')})`);
+    await p.evaluate(() => { state.filters = [{ t: 'nd', v: 0.6 }, { t: 'pol', v: 1 }]; rebuildFilters(); update(); });
+    const lensName = await p.evaluate(() => { const ids = document.getElementById('lens').getAttribute('aria-labelledby'); return ids ? ids.split(' ').map(i => document.getElementById(i).textContent).join(' ') : null; });
+    check(lensName === 'Lens sharpness', `the lens picker is named by its label only (${lensName})`);
     await p.selectOption('#filters .f-row:nth-child(1) [data-k="t"]', 'bm');
     const f0 = await p.evaluate(() => ({ ...state.filters[0], ok: LensData.filterById('bm').strengths.some(s => s.v === state.filters[0].v) }));
     check(f0.t === 'bm' && f0.ok, `changing a filter type picks a valid strength (${f0.t}:${f0.v})`);
