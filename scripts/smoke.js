@@ -315,6 +315,53 @@ async function launch() {
   check(lf.near[0] === lf.near[1] && lf.far[0] === lf.far[1], 'toggle off: near and far are the standard DOF exactly');
   check(lf.bFix > 0 && lf.bFix < 0.05, `fixed blur from lens and diffraction is computed (${lf.bFix})`);
 
+  console.log('Effective DOF toggle');
+  {
+    const { p, errs } = await openAt('#mode=simple&lens=medium&focusAuto=0&focus=3&fstopIdx=12');
+    const off = await p.evaluate(() => ({ label: lastO.dofLabel, span: lastO.far - lastO.near, status: document.getElementById('status').textContent }));
+    check(off.label === 'Standard DOF' && off.status.includes('Standard DOF'), `toggle off: "${off.label}" shown in the status`);
+    const on = await p.evaluate(() => { state.effDof = true; update(); return { label: lastO.dofLabel, span: lastO.far - lastO.near, glance: document.getElementById('glance').textContent }; });
+    check(on.label === 'Effective DOF (lens + filters)' && on.glance.includes('Effective DOF (lens + filters)'), `toggle on: "${on.label}" shown next to the numbers`);
+    check(on.span > 0 && on.span < off.span, `a medium lens shortens the effective DOF (${on.span.toFixed(2)} < ${off.span.toFixed(2)} m)`);
+    check(errs.length === 0, 'no script errors with the toggle on');
+    await p.close();
+  }
+  {
+    // Super 35, auto CoC ≈ 0.0207 mm, Sharp lens, f/22: diffraction alone ≈ 0.021 mm > CoC.
+    const { p, errs } = await openAt('#mode=simple&body=s35&cocAuto=1&fstopIdx=27&effDof=1', 390);
+    const r = await p.evaluate(() => ({
+      status: document.getElementById('status').textContent, cls: document.getElementById('status').className,
+      glance: document.getElementById('glance').textContent, noSharp: lastO.noSharp,
+      finite: Object.entries(state).every(([, v]) => typeof v !== 'number' || Number.isFinite(v)),
+      tips: guidance(lastO).join(' '),
+    }));
+    check(r.noSharp && r.status.includes('Nothing reaches full sharpness with this lens and filters') && r.cls.includes('warn'),
+      `nothing sharp: amber status "${r.status}"`);
+    check(r.glance.includes('—') && !r.glance.includes('NaN'), 'nothing sharp: the numbers show "—"');
+    check(/diffraction/i.test(r.tips) && /open up/i.test(r.tips), 'nothing sharp: the tip names diffraction and says to open up');
+    check(r.finite && errs.length === 0, 'nothing sharp: every number in state is finite, no errors');
+    await p.close();
+  }
+  {
+    const { p } = await openAt('#mode=advanced&effDof=1&focusAuto=0&focus=3&fstopIdx=12');
+    const r = await p.evaluate(() => {
+      lastO = compute();
+      const o = lastO;
+      const bFixAt = N => Optics.fixedBlur({ nu50: o.nu50, N, filterBlurs: o.filterBlursMm }) / 1000;
+      const peak = Optics.peakStop(o.f, o.c, o.s, bFixAt, FSTOPS[0], FSTOPS.at(-1));
+      dragDepth('near', 0.3);
+      const after = apertureN();
+      lastO = compute();
+      dragDepth('near', 2.5);
+      const o2 = compute();
+      return { peak, after, near2: o2.near, tile: document.getElementById('readouts').textContent };
+    });
+    check(Number.isFinite(r.after) && Math.abs(r.after / r.peak - 1) < 0.01, `dragging the near limit past the best DOF stops at the peak stop (f/${r.after.toFixed(2)} ≈ f/${r.peak.toFixed(2)})`);
+    check(Math.abs(r.near2 - 2.5) < 0.01, `toggle on: dragging the near limit to 2.5 m lands it there (${r.near2.toFixed(3)} m)`);
+    check(r.tile.includes('Lens + filter softness'), 'advanced: "Lens + filter softness" tile');
+    await p.close();
+  }
+
   await browser.close();
   console.log(failures ? `\n${failures} check(s) failed` : `\nAll checks passed. Screenshots in screenshots/`);
   process.exit(failures ? 1 : 0);

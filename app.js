@@ -280,9 +280,6 @@ function compute() {
   if (state.focusAuto) state.focus = cb.subjectDist;
   const s = Math.max(state.focus, f * 1.5);
 
-  // Thin-lens depth of field, all in metres.
-  const { H, near, far } = Optics.dof(f, N, c, s);
-
   const hfov = 2 * Math.atan(sen.w / (2 * fmm));
   const vfov = 2 * Math.atan(sen.h / (2 * fmm));
 
@@ -295,9 +292,25 @@ function compute() {
   const lightLossStops = filters.reduce((a, x) => a + x.stops, 0);
   const bFixMm = Optics.fixedBlur({ nu50, N, filterBlurs: filterBlursMm });
 
+  // Thin-lens depth of field, all in metres. Standard: the whole CoC goes to defocus.
+  // Effective (toggle on): the lens, filters and diffraction spend part of it first.
+  // When they spend all of it nothing is sharp: near = far = s keeps the drawings
+  // valid, and the readouts show "—" (noSharp).
+  const effective = state.effDof;
+  let H, near, far, cDof = c, noSharp = false;
+  if (effective) {
+    const d = Optics.dofEff(f, N, c, s, bFixMm / 1000);
+    if (d) ({ H, near, far, cEff: cDof } = d);
+    else { noSharp = true; cDof = 0; H = Infinity; near = far = s; }
+  } else {
+    ({ H, near, far } = Optics.dof(f, N, c, s));
+  }
+  const dofLabel = effective ? 'Effective DOF (lens + filters)' : 'Standard DOF';
+
   const o = {
     cb, sen, fmm, f, cocMm, c, N, s, H, near, far, hfov, vfov,
     lens, nu50, filters, filterBlursMm, veils, lightLossStops, bFixMm,
+    effective, cDof, noSharp, dofLabel,
     th: Math.tan(hfov / 2), tv: Math.tan(vfov / 2),
     shape: wallShape(),
     v: Optics.imageDistance(f, s), // lens-to-sensor distance (m)
@@ -333,7 +346,7 @@ function evalWallPoint(wp, o) {
   const x = vdot(d, R) / depth;
   const y = vdot(d, U) / depth;
   const visible = Math.abs(x) <= o.th + 1e-9 && Math.abs(y) <= o.tv + 1e-9;
-  const inDof = depth >= o.near && depth <= o.far;
+  const inDof = !o.noSharp && depth >= o.near && depth <= o.far;
   const e = { visible, inDof, inFocus: visible && inDof, depth, moire: 0 };
   if (visible) Object.assign(e, moireAt(wp, o, depth));
   return e;
@@ -467,6 +480,9 @@ const nearestStopIdx = N => {
 // where it is, the aperture that puts the dragged limit at d is worked out
 // (rounded to the nearest third stop), and the other limit follows.
 // Dragging the focus point moves the focus and keeps the aperture.
+// Fixed blur (metres) of this lens and filter stack at f-number N, for the effective DOF solves.
+const effBlurAt = o => N => Optics.fixedBlur({ nu50: o.nu50, N, filterBlurs: o.filterBlursMm }) / 1000;
+
 function dragDepth(which, d) {
   const o = lastO;
   if (!o) return;
@@ -474,7 +490,13 @@ function dragDepth(which, d) {
   if (which === 'focus') { state.focusAuto = false; state.focus = +clamp(d, 0.3, 60).toFixed(2); return; }
   const s = o.s;
   let N;
-  if (which === 'near') {
+  if (o.effective) {
+    // Diffraction makes the effective DOF peak at one stop: solve on the wide side of the
+    // peak, and stop at the peak when no aperture reaches the dragged distance.
+    // A far limit dragged past 200 m means "at infinity": aim for 1 km.
+    const target = which === 'near' ? Math.min(d, s * 0.98) : d > 200 ? 1000 : Math.max(d, s * 1.02);
+    N = Optics.stopForLimitEff(which, o.f, o.c, s, target, effBlurAt(o), FSTOPS[0], FSTOPS[FSTOPS.length - 1]).N;
+  } else if (which === 'near') {
     N = Optics.stopForNearLimit(o.f, o.c, s, Math.min(d, s * 0.98));
   } else if (d > 200) {
     N = (o.f * o.f) / (o.c * (s - o.f)); // far limit at infinity: focus at the hyperfocal distance
@@ -1221,6 +1243,23 @@ function stat(k, v, s = '', bad = false) {
 const MOIRE_LABEL = ['Low', 'Grid visible', 'Moderate', 'High'];
 const fmtUm = mm => (mm * 1000).toFixed(1) + ' µm';
 
+// Effective DOF with nothing sharp: say whether diffraction or the lens and filters
+// use up the CoC, and the widest-needed stop that fixes it, if any.
+function nothingSharpTip(o) {
+  const bd = Optics.diffractionBlur(o.N);
+  const rest = Math.sqrt(Math.max(0, o.bFixMm ** 2 - bd ** 2));
+  const blurAt = n => Optics.fixedBlur({ nu50: o.nu50, N: n, filterBlurs: o.filterBlursMm });
+  const fix = FSTOPS.filter(n => n < o.N && blurAt(n) < o.cocMm).pop();
+  const coc = `your ${fmtUm(o.cocMm)} circle of confusion`;
+  if (bd >= rest) {
+    return fix
+      ? `<b>Diffraction</b> at ${fmtStop(o.N)} (${fmtUm(bd)}) is softer than ${coc}: open up to <b>${fmtStop(fix)}</b> or wider.`
+      : `<b>Diffraction</b> at ${fmtStop(o.N)} (${fmtUm(bd)}) is softer than ${coc}: open up, and choose a sharper lens or fewer filters.`;
+  }
+  return `The lens and filters alone blur <b>${fmtUm(o.bFixMm)}</b>, more than ${coc}: choose a sharper lens or fewer softening filters` +
+    (fix ? `, or open up to <b>${fmtStop(fix)}</b>.` : '.');
+}
+
 function guidance(o) {
   const wall = o.wall;
   const D = wall.minDepth;
@@ -1229,12 +1268,23 @@ function guidance(o) {
   const mw = wall.worst;
   const moireOn = wall.moireLevel >= 2;
   const tips = [];
+  if (o.noSharp) tips.push(nothingSharpTip(o));
   if (inShot) {
-    const { f, c, s, N } = o;
+    const { f, s, N } = o;
+    const c = o.cDof; // the CoC the shown DOF uses (effective: what's left after lens, filters, diffraction)
     const maxStop = FSTOPS[FSTOPS.length - 1];
-    if (D > s) {
+    if (o.noSharp) {
+      // Nothing is sharp, so no focus or stop tip applies; the tip above says what to change.
+    } else if (D > s) {
       // Aperture at which the far limit lands exactly on the nearest visible LED.
-      const nLimit = Optics.stopForFarLimit(f, c, s, D);
+      let nLimit;
+      if (o.effective) {
+        const r = Optics.stopForLimitEff('far', f, o.c, s, D, effBlurAt(o), FSTOPS[0], maxStop);
+        // Clamped at the widest stop: even wide open the LED is sharp. At the peak: no stop reaches it.
+        nLimit = !r.clamped ? r.N : r.N <= FSTOPS[0] * 1.0001 ? 0 : Infinity;
+      } else {
+        nLimit = Optics.stopForFarLimit(f, c, s, D);
+      }
       if (hazardOn) {
         tips.push(nLimit >= FSTOPS[0]
           ? `Open up to wider than <b>${fmtStop(nLimit)}</b> to push the far limit in front of the LED.`
@@ -1282,23 +1332,27 @@ function renderReadouts(o) {
   const D = wall.minDepth;
   const inShot = wall.visible > 0;
   const hazardOn = wall.inFocus > 0;
-  const gap = inShot && isFinite(o.far) ? D - o.far : null;
+  const gap = inShot && isFinite(o.far) && !o.noSharp ? D - o.far : null;
   const mw = wall.worst;
   const moireOn = wall.moireLevel >= 2;
   const tips = guidance(o);
+  const dm = d => (o.noSharp ? '—' : fmtM(d)); // DOF distances; "—" when nothing is sharp
 
   if (state.mode === 'advanced') {
     document.getElementById('readouts').innerHTML = [
       stat('Horizontal FOV', fmtDeg(o.hfov), `Vertical ${fmtDeg(o.vfov)}`),
       stat('Focus distance', fmtM(o.s), state.focusAuto ? 'following subject' : 'manual'),
-      stat('Nearest sharp', fmtM(o.near)),
-      stat('Furthest sharp', fmtM(o.far), '', hazardOn),
-      stat('Total depth of field', fmtM(o.far - o.near)),
-      stat('Hyperfocal distance', fmtM(o.H), `at ${fmtStop(o.N)}`),
+      stat('Depth of field shown', o.dofLabel, o.effective ? 'switch off for the standard numbers' : 'lens and filters not counted'),
+      stat('Nearest sharp', dm(o.near)),
+      stat('Furthest sharp', dm(o.far), '', hazardOn),
+      stat('Total depth of field', dm(o.far - o.near)),
+      stat('Hyperfocal distance', dm(o.H), `at ${fmtStop(o.N)}`),
       stat('Nearest LED in frame', inShot ? fmtM(D) : '—', inShot ? `furthest ${fmtM(wall.maxDepth)}` : 'no LED in shot', hazardOn),
-      stat('Far limit → LED', gap === null ? (inShot ? 'LED sharp' : '—') : (gap >= 0 ? fmtM(gap) : '−' + fmtM(-gap)),
+      stat('Far limit → LED', gap === null ? (inShot && !o.noSharp ? 'LED sharp' : '—') : (gap >= 0 ? fmtM(gap) : '−' + fmtM(-gap)),
         gap === null ? '' : gap >= 0 ? 'clearance behind DOF' : 'LED is inside DOF', hazardOn),
       stat('Circle of confusion', o.cocMm.toFixed(4) + ' mm', `${o.sen.w.toFixed(2)} × ${o.sen.h.toFixed(2)} mm sensor`),
+      stat('Lens + filter softness', fmtUm(o.bFixMm),
+        `uses ${Math.round((100 * o.bFixMm) / o.cocMm)}% of your CoC (incl. diffraction at ${fmtStop(o.N)})`, o.noSharp),
       stat('Moiré risk', inShot && mw ? MOIRE_LABEL[wall.moireLevel] : '—',
         inShot && mw ? `${Math.round(wall.moireFraction * 100)}% of visible LED at moderate+` : 'no LED in shot', moireOn),
       stat('LED pitch on sensor', mw ? fmtUm(mw.pImgMm) : '—',
@@ -1315,7 +1369,10 @@ function renderReadouts(o) {
   const el = document.getElementById('status');
   const moireTxt = moireOn ? ` · moiré risk ${MOIRE_LABEL[wall.moireLevel].toLowerCase()}` : '';
   const what = wall.hot.length === 1 && wall.hot[0] === 'wall' ? 'LED wall' : `LED ${listText(wall.hot)}`;
-  if (!inShot) {
+  if (o.noSharp) {
+    el.className = 'status warn';
+    el.textContent = '⚠ Nothing reaches full sharpness with this lens and filters';
+  } else if (!inShot) {
     el.className = 'status neutral';
     el.textContent = 'No LED in frame';
   } else if (hazardOn) {
@@ -1330,19 +1387,27 @@ function renderReadouts(o) {
       ? `✓ Wall out of focus — ${fmtM(gap)} beyond the far limit`
       : '✓ Wall out of focus — it sits in front of the near limit';
   }
+  // Always say which depth of field the numbers are.
+  const tag = document.createElement('span');
+  tag.className = 'dof-tag';
+  tag.textContent = ` · ${o.dofLabel}`;
+  el.appendChild(tag);
 }
 
 // Simple mode: four big numbers, one plain-language line and the first fix.
 function renderGlance(o, g) {
   const big = (k, v, cls = '') => `<div class="g-num ${cls}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
   let line1;
-  if (!g.inShot) line1 = 'No LED in frame.';
+  const dm = d => (o.noSharp ? '—' : fmtM(d));
+  if (o.noSharp) line1 = '<b>Nothing reaches full sharpness</b> with this lens and filters.';
+  else if (!g.inShot) line1 = 'No LED in frame.';
   else if (g.hazardOn) line1 = `<b>The LED is in focus.</b> ${Math.round(o.wall.fraction * 100)}% of what's in frame is sharp.`;
   else if (g.gap !== null && g.gap >= 0) line1 = `The far limit is <b>${fmtM(g.gap)}</b> in front of the LED.`;
   else line1 = 'The LED sits in front of the near limit, so it is soft.';
-  const tip = g.hazardOn || g.moireOn ? g.tips[0] : '';
+  const tip = g.hazardOn || g.moireOn || o.noSharp ? g.tips[0] : '';
   document.getElementById('glance').innerHTML =
-    `<div class="g-nums">${big('Near', fmtM(o.near), 'near')}${big('Focus', fmtM(o.s), 'focus')}${big('Far', fmtM(o.far), 'far')}${big('Depth of field', fmtM(o.far - o.near))}</div>` +
+    `<p class="g-model">${o.dofLabel}</p>` +
+    `<div class="g-nums">${big('Near', dm(o.near), 'near')}${big('Focus', fmtM(o.s), 'focus')}${big('Far', dm(o.far), 'far')}${big('Depth of field', dm(o.far - o.near))}</div>` +
     `<p class="g-line">${line1}${g.moireOn ? ` Moiré risk: <b>${MOIRE_LABEL[o.wall.moireLevel].toLowerCase()}</b>.` : ''}</p>` +
     (tip ? `<p class="g-fix">${tip}</p>` : '');
 }
